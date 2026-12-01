@@ -49,7 +49,11 @@ body {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  cursor: crosshair;
+  cursor: default;
+}
+
+.stage-canvas[data-cursor="pointer"] {
+  cursor: pointer;
 }
 
 .stage-canvas[data-cursor="grab"] {
@@ -60,7 +64,19 @@ body {
   cursor: grabbing;
 }
 
-/* Keyboard-accessible handles for canvas anchors (pointer-transparent so drags stay 1:1 on canvas) */
+.stage-canvas[data-cursor="col-resize"] {
+  cursor: col-resize;
+}
+
+.stage-canvas[data-cursor="row-resize"] {
+  cursor: row-resize;
+}
+
+.stage-canvas[data-cursor="move"] {
+  cursor: move;
+}
+
+/* Keyboard-accessible block handles (pointer-transparent so canvas drags stay 1:1) */
 .anchor-layer {
   position: absolute;
   inset: 0;
@@ -72,16 +88,14 @@ body {
   position: absolute;
   top: 0;
   left: 0;
-  width: var(--space-8);
-  height: var(--space-8);
   padding: 0;
-  margin: calc(var(--space-8) * -0.5) 0 0 calc(var(--space-8) * -0.5);
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-block);
   background: transparent;
   color: transparent;
   pointer-events: none;
   outline: none;
+  transform-origin: 0 0;
 }
 
 .anchor-handle:focus-visible {
@@ -102,26 +116,66 @@ body {
   align-items: center;
   column-gap: var(--space-3);
   row-gap: var(--space-1);
-  padding: var(--gutter-top) var(--gutter) var(--space-4);
-  background: linear-gradient(to bottom, var(--strip-scrim) 0%, transparent 100%);
+  padding: var(--gutter-top) var(--gutter) var(--space-2);
   pointer-events: none;
 }
 
 .strip-identity {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
 }
 
-.strip-title {
-  margin: 0;
-  font-size: var(--type-h1-size);
-  line-height: var(--type-h1-leading);
-  letter-spacing: var(--type-h1-tracking);
+.strip-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  pointer-events: auto;
+}
+
+.strip-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-sm);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-size);
+  line-height: 1;
+  letter-spacing: var(--type-body-tracking);
   font-weight: var(--weight-title);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    opacity var(--dur-responsive) var(--ease-out),
+    transform var(--dur-responsive) var(--ease-out);
+}
+
+.strip-tab:hover {
   color: var(--fg);
+  background: var(--control-bg-hover);
+}
+
+.strip-tab:active {
+  transform: scale(var(--press-scale));
+}
+
+.strip-tab[aria-current="page"] {
+  color: var(--fg);
+  background: var(--control-bg);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
+}
+
+.strip-tab:focus-visible {
+  outline: calc(var(--hairline) * 2) solid var(--focus);
+  outline-offset: calc(var(--hairline) * 2);
 }
 
 .strip-hint {
@@ -131,13 +185,6 @@ body {
   letter-spacing: var(--type-small-tracking);
   font-weight: var(--weight);
   color: var(--fg-muted);
-}
-
-.strip-nav {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  pointer-events: auto;
 }
 
 .strip-actions {
@@ -164,7 +211,6 @@ body {
   line-height: 1;
   letter-spacing: var(--type-small-tracking);
   font-weight: var(--weight-title);
-  font-variant-numeric: tabular-nums;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
@@ -183,20 +229,15 @@ body {
   transform: scale(var(--press-scale));
 }
 
-.strip-button[aria-current="page"],
-.strip-button[aria-pressed="true"] {
-  background: var(--surface-3);
-  box-shadow: inset 0 0 0 var(--hairline) var(--line-control);
-}
-
 .strip-button:focus-visible {
   outline: calc(var(--hairline) * 2) solid var(--focus);
   outline-offset: calc(var(--hairline) * 2);
 }
 
-/* 44px coarse pointer touch expansion without inflating visual size */
+/* 44px coarse pointer touch targets without inflating visual height */
 @media (pointer: coarse) {
-  .strip-button::before {
+  .strip-button::before,
+  .strip-tab::before {
     content: "";
     position: absolute;
     top: 50%;
@@ -207,13 +248,13 @@ body {
   }
 }
 
-/* Keep 320px/390px narrow viewports crisp: title left, actions right, hint underneath */
-@media (max-width: 36rem) {
+/* Keep 320px/390px narrow viewports crisp: switcher left, Reset right, hint underneath */
+@media (max-width: 38rem) {
   .strip-identity {
     display: contents;
   }
 
-  .strip-title {
+  .strip-switcher {
     grid-column: 1;
     grid-row: 1;
   }

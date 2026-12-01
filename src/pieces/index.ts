@@ -1,4 +1,5 @@
 import type { PieceDefinition } from '../gallery/types.ts';
-import { undertowPiece } from './undertow/index.ts';
+import { accordionPiece } from './accordion/index.ts';
+import { cleavePiece } from './cleave/index.ts';
 
-export const pieces: readonly PieceDefinition[] = [undertowPiece];
+export const pieces: readonly PieceDefinition[] = [cleavePiece, accordionPiece];

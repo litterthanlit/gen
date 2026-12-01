@@ -1,7 +1,7 @@
 /* ==========================================================================
    gen design tokens
    Single source of truth for typography, spacing, radii, motion, surface
-   worlds, and per-piece picture palettes. No hex values live outside this file.
+   worlds, and per-piece block palettes. No hex values live outside this file.
    ========================================================================== */
 
 :root {
@@ -38,12 +38,14 @@
   --space-6: 24px;
   --space-8: 32px;
   --space-12: 48px;
+  --space-14: 56px;
   --space-16: 64px;
 
   --gutter: max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   --gutter-top: max(12px, env(safe-area-inset-top, 0px));
 
   /* Radii & hairlines */
+  --radius-block: 3px;
   --radius-control: 4px;
   --radius-surface: 8px;
   --radius-pill: 999px;
@@ -58,24 +60,30 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --press-scale: 0.98;
 
-  /* Piece 01 · Undertow picture palette (darkroom linear-light pigments)
-     Warm: Beni / Shu / Yamabuki -> tinted shell light
-     Cool: Shinkai / Gunjo / Hisui -> tinted celadon light */
-  --undertow-ground: #0a0908;
-  --undertow-warm-deep: #4a0e17;
-  --undertow-warm-mid: #d93829;
-  --undertow-warm-bright: #f29b22;
-  --undertow-warm-light: #fbe7cb;
-  --undertow-cool-deep: #091d36;
-  --undertow-cool-mid: #1d63b8;
-  --undertow-cool-bright: #1ca89c;
-  --undertow-cool-light: #d7f2ea;
+  /* Piece 01 · Cleave palette (warm cotton-rag stone & architectural pigments) */
+  --cleave-ground: #f4f1ec;
+  --cleave-ink: #141210;
+  --cleave-stone: #ded8ce;
+  --cleave-vermilion: #d63627;
+  --cleave-ochre: #e8961e;
+  --cleave-cobalt: #1d5bbf;
+  --cleave-jade: #16857a;
+
+  /* Piece 02 · Accordion palette (darkroom carbon mortar & matte slabs) */
+  --accordion-ground: #0a0908;
+  --accordion-obsidian: #181614;
+  --accordion-umber: #28231f;
+  --accordion-bone: #efeae0;
+  --accordion-vermilion: #d93829;
+  --accordion-amber: #f09a22;
+  --accordion-cobalt: #2463cc;
+  --accordion-jade: #1aa194;
 }
 
 @media (min-width: 40rem) {
   :root {
     --gutter: max(24px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
-    --gutter-top: max(16px, env(safe-area-inset-top, 0px));
+    --gutter-top: max(14px, env(safe-area-inset-top, 0px));
   }
 }
 
@@ -85,31 +93,30 @@
   }
 }
 
-/* Light world (warm stone paper & ink, ready for light-surface pieces) */
+/* Light world (warm stone paper & dense carbon ink) */
 :root,
 [data-theme="light"] {
   color-scheme: light;
 
-  --canvas: #ffffff;
-  --well: #fcfbfa;
-  --surface-1: #ffffff;
-  --surface-2: #f7f5f3;
-  --surface-3: #efecea;
+  --canvas: #f4f1ec;
+  --well: #ebe6de;
+  --surface-1: #faf8f5;
+  --surface-2: #eae5dd;
+  --surface-3: #dfd9cf;
 
-  --line: #e8e4e1;
-  --line-strong: #d7d1cc;
-  --line-control: #8c847e;
+  --line: #d6cfc5;
+  --line-strong: #beb6aa;
+  --line-control: #857d73;
 
-  --fg: #110f0d;
-  --fg-muted: #6d6661;
-  --fg-subtle: #6d6661;
-  --fg-disabled: #a49c96;
+  --fg: #141210;
+  --fg-muted: #665f58;
+  --fg-subtle: #665f58;
+  --fg-disabled: #9e968d;
 
-  --focus: #0957fd;
+  --focus: #1d5bbf;
   --control-bg: color-mix(in oklab, var(--surface-1) 82%, transparent);
   --control-bg-hover: var(--surface-2);
   --control-bg-active: var(--surface-3);
-  --strip-scrim: color-mix(in oklab, var(--canvas) 86%, transparent);
 }
 
 /* Darkroom world (warm carbon ground & quiet bone ink) */
@@ -118,24 +125,23 @@
 
   --canvas: #0a0908;
   --well: #11100f;
-  --surface-1: #11100f;
-  --surface-2: #191715;
-  --surface-3: #201d1b;
+  --surface-1: #141210;
+  --surface-2: #1d1a17;
+  --surface-3: #272320;
 
-  --line: #282421;
-  --line-strong: #38332f;
-  --line-control: #6e6762;
+  --line: #2b2623;
+  --line-strong: #3d3732;
+  --line-control: #736b65;
 
   --fg: #f9f8f7;
-  --fg-muted: #cec4bd;
-  --fg-subtle: #cec4bd;
+  --fg-muted: #c8beb6;
+  --fg-subtle: #c8beb6;
   --fg-disabled: #6b645f;
 
-  --focus: #f29b22;
-  --control-bg: color-mix(in oklab, var(--surface-1) 78%, transparent);
+  --focus: #f09a22;
+  --control-bg: color-mix(in oklab, var(--surface-1) 84%, transparent);
   --control-bg-hover: var(--surface-2);
   --control-bg-active: var(--surface-3);
-  --strip-scrim: color-mix(in oklab, var(--canvas) 84%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

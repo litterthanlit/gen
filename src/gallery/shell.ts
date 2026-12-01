@@ -15,56 +15,44 @@ export function createGalleryShell(
 
   root.innerHTML = '';
 
-  const stage = document.createElement('main');
-  stage.className = 'stage';
-  stage.id = 'stage';
-
   const strip = document.createElement('header');
   strip.className = 'strip';
+  strip.id = 'gallery-strip';
 
   const identity = document.createElement('div');
   identity.className = 'strip-identity';
 
-  const titleEl = document.createElement('h1');
-  titleEl.className = 'strip-title';
-  titleEl.id = 'piece-title';
+  // Accessible page heading updated to active piece title (said once visually via switcher)
+  const srHeading = document.createElement('h1');
+  srHeading.className = 'sr-only';
+  srHeading.id = 'piece-title';
+
+  const switcher = document.createElement('nav');
+  switcher.className = 'strip-switcher';
+  switcher.setAttribute('aria-label', 'Pieces');
+
+  const navButtons = new Map<string, HTMLButtonElement>();
+  for (const piece of pieces) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'strip-tab';
+    btn.id = `piece-tab-${piece.id}`;
+    btn.textContent = piece.title;
+    btn.addEventListener('click', () => {
+      selectPiece(piece.id, true);
+    });
+    navButtons.set(piece.id, btn);
+    switcher.appendChild(btn);
+  }
 
   const hintEl = document.createElement('p');
   hintEl.className = 'strip-hint';
   hintEl.id = 'piece-hint';
 
-  identity.append(titleEl, hintEl);
+  identity.append(srHeading, switcher, hintEl);
 
   const actions = document.createElement('div');
   actions.className = 'strip-actions';
-
-  let navEl: HTMLElement | null = null;
-  const navButtons = new Map<string, HTMLButtonElement>();
-
-  if (pieces.length > 1) {
-    navEl = document.createElement('nav');
-    navEl.className = 'strip-nav';
-    navEl.setAttribute('aria-label', 'Pieces');
-
-    for (const piece of pieces) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'strip-button';
-      btn.id = `piece-nav-${piece.id}`;
-      btn.textContent = piece.title;
-      btn.addEventListener('click', () => {
-        selectPiece(piece.id, true);
-      });
-      navButtons.set(piece.id, btn);
-      navEl.appendChild(btn);
-    }
-    actions.appendChild(navEl);
-  }
-
-  const pauseButton = document.createElement('button');
-  pauseButton.type = 'button';
-  pauseButton.className = 'strip-button';
-  pauseButton.id = 'piece-pause';
 
   const resetButton = document.createElement('button');
   resetButton.type = 'button';
@@ -72,8 +60,12 @@ export function createGalleryShell(
   resetButton.id = 'piece-reset';
   resetButton.textContent = 'Reset';
 
-  actions.append(pauseButton, resetButton);
+  actions.appendChild(resetButton);
   strip.append(identity, actions);
+
+  const stage = document.createElement('main');
+  stage.className = 'stage';
+  stage.id = 'stage';
 
   const liveRegion = document.createElement('div');
   liveRegion.className = 'sr-only';
@@ -84,7 +76,6 @@ export function createGalleryShell(
   root.append(strip, stage, liveRegion);
 
   const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let paused = reducedMotionQuery.matches;
   let currentPiece: PieceDefinition | null = null;
   let currentHandle: PieceHandle | null = null;
   let announceTimer = 0;
@@ -97,27 +88,10 @@ export function createGalleryShell(
     }, 20);
   }
 
-  function syncPauseControl(): void {
-    pauseButton.textContent = paused ? 'Play' : 'Pause';
-    pauseButton.setAttribute('aria-pressed', paused ? 'true' : 'false');
-    pauseButton.setAttribute(
-      'aria-label',
-      paused ? 'Play the piece' : 'Pause the piece',
-    );
+  function getTopInset(): number {
+    const h = strip.getBoundingClientRect().height;
+    return Math.max(48, Math.ceil(h));
   }
-
-  function setPaused(next: boolean, notify = true): void {
-    paused = next;
-    syncPauseControl();
-    currentHandle?.setPaused(paused);
-    if (notify) {
-      announce(paused ? 'Paused' : 'Playing');
-    }
-  }
-
-  pauseButton.addEventListener('click', () => {
-    setPaused(!paused, true);
-  });
 
   resetButton.addEventListener('click', () => {
     currentHandle?.reset();
@@ -144,7 +118,7 @@ export function createGalleryShell(
     document.documentElement.dataset.piece = next.id;
     document.title = `${next.title} — gen`;
 
-    titleEl.textContent = next.title;
+    srHeading.textContent = next.title;
     hintEl.textContent = next.hint;
 
     for (const [pieceId, btn] of navButtons.entries()) {
@@ -155,47 +129,31 @@ export function createGalleryShell(
       }
     }
 
-    if (pushUrl && pieces.length > 1) {
+    if (pushUrl) {
       const url = new URL(window.location.href);
       url.searchParams.set('piece', next.id);
       window.history.pushState({ piece: next.id }, '', url);
     }
 
-    syncPauseControl();
-
     currentHandle = next.mount({
       stage,
+      getTopInset,
       announce,
-      isPaused: () => paused,
       prefersReducedMotion: () => reducedMotionQuery.matches,
     });
   }
-
-  const onReducedMotionChange = (event: MediaQueryListEvent): void => {
-    if (event.matches && !paused) {
-      setPaused(true, false);
-    }
-  };
-  reducedMotionQuery.addEventListener('change', onReducedMotionChange);
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) {
       return;
     }
     const target = event.target as HTMLElement | null;
-    const isButtonOrInput =
-      target?.tagName === 'BUTTON' ||
+    const isInput =
       target?.tagName === 'INPUT' ||
       target?.tagName === 'SELECT' ||
       target?.tagName === 'TEXTAREA';
 
-    if (event.code === 'Space' && !isButtonOrInput) {
-      event.preventDefault();
-      setPaused(!paused, true);
-      return;
-    }
-
-    if ((event.key === 'r' || event.key === 'R') && !isButtonOrInput) {
+    if ((event.key === 'r' || event.key === 'R') && !isInput) {
       event.preventDefault();
       currentHandle?.reset();
       announce(`Reset ${currentPiece?.title ?? 'piece'}`);
@@ -208,13 +166,13 @@ export function createGalleryShell(
       const delta = event.key === ']' ? 1 : -1;
       const nextIdx = (idx + delta + pieces.length) % pieces.length;
       selectPiece(pieces[nextIdx].id, true);
+      announce(pieces[nextIdx].title);
     }
   };
   window.addEventListener('keydown', onKeyDown);
 
   const onPopState = (): void => {
-    const target = resolvePieceFromUrl();
-    selectPiece(target.id, false);
+    selectPiece(resolvePieceFromUrl().id, false);
   };
   window.addEventListener('popstate', onPopState);
 
@@ -224,7 +182,6 @@ export function createGalleryShell(
     selectPiece: (id: string) => selectPiece(id, true),
     destroy: () => {
       window.clearTimeout(announceTimer);
-      reducedMotionQuery.removeEventListener('change', onReducedMotionChange);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('popstate', onPopState);
       currentHandle?.destroy();
