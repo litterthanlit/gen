@@ -1,0 +1,158 @@
+/* ==========================================================================
+   gen design tokens
+   Single source of truth for typography, spacing, radii, motion, surface
+   worlds, and per-piece picture palettes. No hex values live outside this file.
+   ========================================================================== */
+
+:root {
+  --font-sans: var(--font-choice, "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Weight by role: 400 running text, 500 titles & controls, 600 12px labels only */
+  --weight: 400;
+  --weight-title: 500;
+  --weight-label: 600;
+
+  /* Type scale */
+  --type-h1-size: 1.125rem;      /* 18px */
+  --type-h1-leading: 1.75rem;    /* 28px */
+  --type-h1-tracking: -0.015em;
+
+  --type-body-size: 0.875rem;    /* 14px */
+  --type-body-leading: 1.375rem; /* 22px */
+  --type-body-tracking: -0.006em;
+
+  --type-small-size: 0.8125rem;  /* 13px */
+  --type-small-leading: 1.25rem; /* 20px */
+  --type-small-tracking: -0.004em;
+
+  --type-caption-size: 0.75rem;  /* 12px */
+  --type-caption-leading: 1rem;  /* 16px */
+  --type-caption-tracking: -0.005em;
+
+  /* 4px base space scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  --gutter: max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --gutter-top: max(12px, env(safe-area-inset-top, 0px));
+
+  /* Radii & hairlines */
+  --radius-control: 4px;
+  --radius-surface: 8px;
+  --radius-pill: 999px;
+  --hairline: 1px;
+
+  /* Control heights */
+  --control-sm: 28px;
+  --control-md: 32px;
+
+  /* Motion */
+  --dur-responsive: 140ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --press-scale: 0.98;
+
+  /* Piece 01 · Undertow picture palette (darkroom linear-light pigments)
+     Warm: Beni / Shu / Yamabuki -> tinted shell light
+     Cool: Shinkai / Gunjo / Hisui -> tinted celadon light */
+  --undertow-ground: #0a0908;
+  --undertow-warm-deep: #4a0e17;
+  --undertow-warm-mid: #d93829;
+  --undertow-warm-bright: #f29b22;
+  --undertow-warm-light: #fbe7cb;
+  --undertow-cool-deep: #091d36;
+  --undertow-cool-mid: #1d63b8;
+  --undertow-cool-bright: #1ca89c;
+  --undertow-cool-light: #d7f2ea;
+}
+
+@media (min-width: 40rem) {
+  :root {
+    --gutter: max(24px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+    --gutter-top: max(16px, env(safe-area-inset-top, 0px));
+  }
+}
+
+@media (min-width: 64rem) {
+  :root {
+    --gutter: max(32px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  }
+}
+
+/* Light world (warm stone paper & ink, ready for light-surface pieces) */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  --canvas: #ffffff;
+  --well: #fcfbfa;
+  --surface-1: #ffffff;
+  --surface-2: #f7f5f3;
+  --surface-3: #efecea;
+
+  --line: #e8e4e1;
+  --line-strong: #d7d1cc;
+  --line-control: #8c847e;
+
+  --fg: #110f0d;
+  --fg-muted: #6d6661;
+  --fg-subtle: #6d6661;
+  --fg-disabled: #a49c96;
+
+  --focus: #0957fd;
+  --control-bg: color-mix(in oklab, var(--surface-1) 82%, transparent);
+  --control-bg-hover: var(--surface-2);
+  --control-bg-active: var(--surface-3);
+  --strip-scrim: color-mix(in oklab, var(--canvas) 86%, transparent);
+}
+
+/* Darkroom world (warm carbon ground & quiet bone ink) */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: #0a0908;
+  --well: #11100f;
+  --surface-1: #11100f;
+  --surface-2: #191715;
+  --surface-3: #201d1b;
+
+  --line: #282421;
+  --line-strong: #38332f;
+  --line-control: #6e6762;
+
+  --fg: #f9f8f7;
+  --fg-muted: #cec4bd;
+  --fg-subtle: #cec4bd;
+  --fg-disabled: #6b645f;
+
+  --focus: #f29b22;
+  --control-bg: color-mix(in oklab, var(--surface-1) 78%, transparent);
+  --control-bg-hover: var(--surface-2);
+  --control-bg-active: var(--surface-3);
+  --strip-scrim: color-mix(in oklab, var(--canvas) 84%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-responsive: 0ms;
+    --press-scale: 1;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  [data-theme="light"],
+  [data-theme="dark"] {
+    --fg-muted: var(--fg);
+    --fg-subtle: var(--fg);
+    --line: var(--line-control);
+    --line-strong: var(--line-control);
+    --control-bg: var(--surface-1);
+  }
+}
