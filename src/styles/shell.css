@@ -1,0 +1,283 @@
+@import "./tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+  letter-spacing: var(--type-body-tracking);
+  font-weight: var(--weight);
+  font-synthesis-weight: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Full-room working surface */
+.stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--canvas);
+}
+
+.stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+.stage-canvas[data-cursor="pointer"] {
+  cursor: pointer;
+}
+
+.stage-canvas[data-cursor="grab"] {
+  cursor: grab;
+}
+
+.stage-canvas[data-cursor="grabbing"] {
+  cursor: grabbing;
+}
+
+.stage-canvas[data-cursor="col-resize"] {
+  cursor: col-resize;
+}
+
+.stage-canvas[data-cursor="row-resize"] {
+  cursor: row-resize;
+}
+
+.stage-canvas[data-cursor="move"] {
+  cursor: move;
+}
+
+/* Keyboard-accessible block handles (pointer-transparent so canvas drags stay 1:1) */
+.anchor-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.anchor-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-block);
+  background: transparent;
+  color: transparent;
+  pointer-events: none;
+  outline: none;
+  transform-origin: 0 0;
+}
+
+.anchor-handle:focus-visible {
+  box-shadow:
+    0 0 0 calc(var(--hairline) * 2) var(--canvas),
+    0 0 0 calc(var(--hairline) * 4) var(--focus);
+}
+
+/* Single quiet strip */
+.strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  padding: var(--gutter-top) var(--gutter) var(--space-2);
+  pointer-events: none;
+}
+
+.strip-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.strip-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  pointer-events: auto;
+}
+
+.strip-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-sm);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-size);
+  line-height: 1;
+  letter-spacing: var(--type-body-tracking);
+  font-weight: var(--weight-title);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    opacity var(--dur-responsive) var(--ease-out),
+    transform var(--dur-responsive) var(--ease-out);
+}
+
+.strip-tab:hover {
+  color: var(--fg);
+  background: var(--control-bg-hover);
+}
+
+.strip-tab:active {
+  transform: scale(var(--press-scale));
+}
+
+.strip-tab[aria-current="page"] {
+  color: var(--fg);
+  background: var(--control-bg);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
+}
+
+.strip-tab:focus-visible {
+  outline: calc(var(--hairline) * 2) solid var(--focus);
+  outline-offset: calc(var(--hairline) * 2);
+}
+
+.strip-hint {
+  margin: 0;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  letter-spacing: var(--type-small-tracking);
+  font-weight: var(--weight);
+  color: var(--fg-muted);
+}
+
+.strip-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  pointer-events: auto;
+}
+
+.strip-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-sm);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--control-bg);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--type-small-size);
+  line-height: 1;
+  letter-spacing: var(--type-small-tracking);
+  font-weight: var(--weight-title);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    opacity var(--dur-responsive) var(--ease-out),
+    transform var(--dur-responsive) var(--ease-out);
+}
+
+.strip-button:hover {
+  background: var(--control-bg-hover);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+}
+
+.strip-button:active {
+  background: var(--control-bg-active);
+  transform: scale(var(--press-scale));
+}
+
+.strip-button:focus-visible {
+  outline: calc(var(--hairline) * 2) solid var(--focus);
+  outline-offset: calc(var(--hairline) * 2);
+}
+
+/* 44px coarse pointer touch targets without inflating visual height */
+@media (pointer: coarse) {
+  .strip-button::before,
+  .strip-tab::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* Keep 320px/390px narrow viewports crisp: switcher left, Reset right, hint underneath */
+@media (max-width: 38rem) {
+  .strip-identity {
+    display: contents;
+  }
+
+  .strip-switcher {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .strip-actions {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .strip-hint {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
