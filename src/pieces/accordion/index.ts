@@ -18,6 +18,8 @@ interface PointerSession {
   lastMoveTime: number;
 }
 
+const HAND_TAKEOVER_IDLE_SEC = 4.2;
+
 export const accordionPiece: PieceDefinition = {
   id: 'accordion',
   title: 'Accordion',
@@ -25,7 +27,7 @@ export const accordionPiece: PieceDefinition = {
   theme: 'dark',
 
   mount(context: PieceMountContext) {
-    const { stage, getTopInset, announce, prefersReducedMotion } = context;
+    const { stage, getTopInset, announce, isPaused, prefersReducedMotion } = context;
 
     const canvas = document.createElement('canvas');
     canvas.className = 'stage-canvas';
@@ -57,6 +59,8 @@ export const accordionPiece: PieceDefinition = {
     let rafId = 0;
     let running = false;
     let lastTime = performance.now();
+    let paused = isPaused();
+    let idleSeconds = HAND_TAKEOVER_IDLE_SEC;
 
     function syncCanvasSize(w: number, h: number): void {
       dpr = getDpr();
@@ -107,7 +111,10 @@ export const accordionPiece: PieceDefinition = {
             const target = wall.leaves.find((l) => l.id === leaf.id);
             if (!target) return;
 
-            if (event.key === 'Enter' || event.code === 'Space') {
+            idleSeconds = 0;
+            wall.cancelAutoForHand();
+
+            if (event.key === 'Enter') {
               event.preventDefault();
               wall.reducedMotion = prefersReducedMotion();
               const expanded = wall.toggleFocusLeaf(target);
@@ -182,6 +189,11 @@ export const accordionPiece: PieceDefinition = {
       }
     }
 
+    function shouldKeepLooping(): boolean {
+      const autoActive = !paused && !prefersReducedMotion();
+      return autoActive || sessions.size > 0 || wall.isAwake();
+    }
+
     function ensureRunning(): void {
       if (running) return;
       running = true;
@@ -190,15 +202,25 @@ export const accordionPiece: PieceDefinition = {
     }
 
     function tick(now: number): void {
-      const dt = (now - lastTime) / 1000;
+      const dt = Math.min(0.04, Math.max(0.002, (now - lastTime) / 1000));
       lastTime = now;
 
       wall.reducedMotion = prefersReducedMotion();
+
+      if (sessions.size === 0) {
+        idleSeconds += dt;
+        if (!paused && !wall.reducedMotion && idleSeconds >= HAND_TAKEOVER_IDLE_SEC) {
+          wall.stepAutoPlay(dt);
+        }
+      } else {
+        idleSeconds = 0;
+      }
+
       wall.step(dt);
       draw();
       syncHandles();
 
-      if (wall.isAwake() || sessions.size > 0) {
+      if (shouldKeepLooping()) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         running = false;
@@ -256,6 +278,9 @@ export const accordionPiece: PieceDefinition = {
         return;
       }
 
+      // Immediate 1:1 user takeover on any touch
+      idleSeconds = 0;
+
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
       const py = event.clientY - bounds.top;
@@ -273,11 +298,14 @@ export const accordionPiece: PieceDefinition = {
       if (splitX) {
         splitX.heldCount++;
         splitX.velocity = 0;
+        splitX.restRatio = splitX.ratio;
       }
       if (splitY) {
         splitY.heldCount++;
         splitY.velocity = 0;
+        splitY.restRatio = splitY.ratio;
       }
+      wall.cancelAutoForHand();
 
       sessions.set(event.pointerId, {
         pointerId: event.pointerId,
@@ -297,6 +325,7 @@ export const accordionPiece: PieceDefinition = {
       });
 
       updateCursor(event.clientX, event.clientY);
+      ensureRunning();
     }
 
     function onPointerMove(event: PointerEvent): void {
@@ -306,6 +335,7 @@ export const accordionPiece: PieceDefinition = {
         return;
       }
 
+      idleSeconds = 0;
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
       const py = event.clientY - bounds.top;
@@ -371,6 +401,7 @@ export const accordionPiece: PieceDefinition = {
       if (!session) return;
       sessions.delete(event.pointerId);
 
+      idleSeconds = 0;
       const now = performance.now();
       const elapsed = now - session.downTime;
       const idleMs = now - session.lastMoveTime;
@@ -434,6 +465,7 @@ export const accordionPiece: PieceDefinition = {
       wall.resize(w, h, getTopInset());
       draw();
       syncHandles();
+      ensureRunning();
     });
     resizeObserver.observe(stage);
 
@@ -441,8 +473,17 @@ export const accordionPiece: PieceDefinition = {
     wall.layout();
     draw();
     syncHandles();
+    ensureRunning();
 
     return {
+      setPaused(nextPaused: boolean) {
+        paused = nextPaused;
+        if (!paused) {
+          idleSeconds = HAND_TAKEOVER_IDLE_SEC;
+          ensureRunning();
+        }
+      },
+
       reset() {
         for (const s of sessions.values()) {
           if (s.splitX) s.splitX.heldCount = 0;
@@ -452,8 +493,10 @@ export const accordionPiece: PieceDefinition = {
         delete canvas.dataset.cursor;
         wall.reducedMotion = prefersReducedMotion();
         wall.reset();
+        idleSeconds = HAND_TAKEOVER_IDLE_SEC;
         draw();
         syncHandles();
+        ensureRunning();
       },
 
       destroy() {

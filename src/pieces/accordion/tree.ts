@@ -276,6 +276,8 @@ export class AccordionWall {
 
   private nextId = 1;
   private blueprintIndex = 0;
+  private autoCooldown = 0.9;
+  private autoStep = 0;
 
   constructor(width: number, height: number, topInset: number, reducedMotion: boolean) {
     this.width = Math.max(280, width);
@@ -609,6 +611,72 @@ export class AccordionWall {
         child.velocity -= parentVel * 0.28;
       }
     }
+  }
+
+  cancelAutoForHand(): void {
+    this.autoCooldown = 1.6;
+    // Catch current positions cleanly so any grabbed or untouched split stops fighting the hand
+    for (const s of this.splits) {
+      if (s.heldCount > 0) {
+        s.restRatio = s.ratio;
+        s.velocity = 0;
+      }
+    }
+  }
+
+  stepAutoPlay(dt: number): void {
+    if (this.reducedMotion || this.leaves.length === 0 || this.splits.length === 0) {
+      return;
+    }
+
+    this.autoCooldown -= dt;
+    if (this.autoCooldown > 0) {
+      return;
+    }
+
+    this.autoStep++;
+
+    if (this.autoStep % 5 === 0) {
+      // Gently rebalance splits toward home rhythm so the wall never stays cramped
+      for (const s of this.splits) {
+        if (s.heldCount === 0) {
+          const target = Math.max(s.minRatio, Math.min(s.maxRatio, s.homeRatio));
+          s.velocity += (target - s.ratio) * 3.8;
+          s.restRatio = target;
+        }
+      }
+      this.autoCooldown = 2.1;
+      return;
+    }
+
+    if (this.autoStep % 2 === 1) {
+      // Unfurl a pigment or bone block so chambers breathe across scales
+      const accents = this.leaves.filter((l) => l.toneIndex >= 2);
+      const pool = accents.length > 0 ? accents : this.leaves;
+      const pick = pool[(this.autoStep * 3) % pool.length];
+      if (pick) {
+        this.toggleFocusLeaf(pick);
+        this.autoCooldown = 1.75;
+        return;
+      }
+    }
+
+    // Glide a structural split seam with coupled child pleat ripple
+    const majorSplits = this.splits.slice(-Math.min(6, this.splits.length));
+    const split = majorSplits[(this.autoStep * 5) % majorSplits.length];
+    if (split && split.heldCount === 0) {
+      const swing = (this.autoStep % 4 < 2 ? 1 : -1) * 0.18;
+      const next = Math.max(
+        split.minRatio + 0.04,
+        Math.min(split.maxRatio - 0.04, split.homeRatio + swing),
+      );
+      const vel = (next - split.ratio) * 4.6;
+      split.restRatio = next;
+      split.velocity += vel;
+      this.propagateChildRipple(split, vel);
+      this.modified = true;
+    }
+    this.autoCooldown = 1.55;
   }
 
   isAwake(): boolean {

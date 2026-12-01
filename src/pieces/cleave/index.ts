@@ -19,14 +19,16 @@ interface PointerSession {
   fusedDuringHold: boolean;
 }
 
+const HAND_TAKEOVER_IDLE_SEC = 4.2;
+
 export const cleavePiece: PieceDefinition = {
   id: 'cleave',
   title: 'Cleave',
-  hint: 'Tap a block to split · hold to fuse · drag to pack',
+  hint: 'Tap to split · hold to fuse · throw to bowl',
   theme: 'light',
 
   mount(context: PieceMountContext) {
-    const { stage, getTopInset, announce, prefersReducedMotion } = context;
+    const { stage, getTopInset, announce, isPaused, prefersReducedMotion } = context;
 
     const canvas = document.createElement('canvas');
     canvas.className = 'stage-canvas';
@@ -58,6 +60,11 @@ export const cleavePiece: PieceDefinition = {
     let rafId = 0;
     let running = false;
     let lastTime = performance.now();
+    let paused = isPaused();
+    // Start above HAND_TAKEOVER_IDLE_SEC so auto-play begins right away on open,
+    // and drops to 0 the instant a user touches the canvas!
+    let idleSeconds = HAND_TAKEOVER_IDLE_SEC;
+    let lastGroundTapTime = 0;
 
     function syncCanvasSize(w: number, h: number): void {
       dpr = getDpr();
@@ -71,21 +78,31 @@ export const cleavePiece: PieceDefinition = {
       ctx.fillStyle = physics.palette.ground;
       ctx.fillRect(0, 0, physics.width, physics.height);
 
-      // Draw non-held blocks first, then held blocks on top for crisp tactile lift
       for (let pass = 0; pass < 2; pass++) {
         for (const b of physics.blocks) {
-          const isHeld = b.heldByPointer !== null;
-          if ((pass === 0 && isHeld) || (pass === 1 && !isHeld)) {
+          const isLifted = b.lift > 0.02;
+          if ((pass === 0 && isLifted) || (pass === 1 && !isLifted)) {
             continue;
           }
 
-          const sx = b.pop * b.deform;
-          const sy = b.pop / b.deform;
-          const drawW = Math.max(6, b.w * sx);
-          const drawH = Math.max(6, b.h * sy);
+          const liftScale = 1 + b.lift * 0.018;
+          const sx = b.pop * b.deform * liftScale;
+          const sy = (b.pop / b.deform) * liftScale;
+          const drawW = Math.max(8, b.w * sx);
+          const drawH = Math.max(8, b.h * sy);
           const x = b.x - drawW * 0.5;
-          const y = b.y - drawH * 0.5;
-          const r = Math.min(3, Math.min(drawW, drawH) * 0.16);
+          const y = b.y - drawH * 0.5 - b.lift * 3;
+          const r = Math.min(3, Math.min(drawW, drawH) * 0.14);
+
+          if (b.lift > 0.04) {
+            ctx.save();
+            ctx.globalAlpha = 0.16 * b.lift;
+            ctx.fillStyle = physics.palette.tones[0];
+            ctx.beginPath();
+            ctx.roundRect(x + 2 * b.lift, y + 7 * b.lift, drawW, drawH, r);
+            ctx.fill();
+            ctx.restore();
+          }
 
           ctx.fillStyle = physics.palette.tones[b.toneIndex % physics.palette.tones.length];
           ctx.beginPath();
@@ -97,7 +114,6 @@ export const cleavePiece: PieceDefinition = {
 
     function syncHandles(): void {
       const activeIds = new Set<number>();
-      // Order handles top-to-bottom, left-to-right for natural keyboard Tab order
       const ordered = [...physics.blocks].sort((a, b) =>
         Math.abs(a.y - b.y) > 24 ? a.y - b.y : a.x - b.x,
       );
@@ -117,7 +133,10 @@ export const cleavePiece: PieceDefinition = {
             const target = physics.blocks.find((item) => item.id === b.id);
             if (!target) return;
 
-            if (event.key === 'Enter' || event.code === 'Space') {
+            idleSeconds = 0;
+            physics.cancelAutoMomentumForHand();
+
+            if (event.key === 'Enter') {
               event.preventDefault();
               if (event.shiftKey) {
                 const merged = physics.fuseWithNearestNeighbor(target);
@@ -137,26 +156,25 @@ export const cleavePiece: PieceDefinition = {
               return;
             }
 
-            const step = event.shiftKey ? 42 : 20;
+            const push = event.shiftKey ? 780 : 440;
             let moved = false;
             if (event.key === 'ArrowLeft') {
-              target.vx -= step * 10;
+              target.vx = -push;
               moved = true;
             } else if (event.key === 'ArrowRight') {
-              target.vx += step * 10;
+              target.vx = push;
               moved = true;
             } else if (event.key === 'ArrowUp') {
-              target.vy -= step * 10;
+              target.vy = -push;
               moved = true;
             } else if (event.key === 'ArrowDown') {
-              target.vy += step * 10;
+              target.vy = push;
               moved = true;
             }
 
             if (moved) {
               event.preventDefault();
               physics.modified = true;
-              physics.wake(1.1);
               ensureRunning();
             }
           });
@@ -165,7 +183,6 @@ export const cleavePiece: PieceDefinition = {
           anchorLayer.appendChild(btn);
         }
 
-        // Keep DOM order aligned with reading order only when not actively focused inside anchorLayer
         if (!anchorLayer.contains(document.activeElement)) {
           anchorLayer.appendChild(btn);
         }
@@ -187,6 +204,11 @@ export const cleavePiece: PieceDefinition = {
       }
     }
 
+    function shouldKeepLooping(): boolean {
+      const autoActive = !paused && !prefersReducedMotion();
+      return autoActive || sessions.size > 0 || physics.isMoving();
+    }
+
     function ensureRunning(): void {
       if (running) return;
       running = true;
@@ -195,15 +217,25 @@ export const cleavePiece: PieceDefinition = {
     }
 
     function tick(now: number): void {
-      const dt = (now - lastTime) / 1000;
+      const dt = Math.min(0.04, Math.max(0.002, (now - lastTime) / 1000));
       lastTime = now;
 
       physics.reducedMotion = prefersReducedMotion();
+
+      if (sessions.size === 0) {
+        idleSeconds += dt;
+        if (!paused && !physics.reducedMotion && idleSeconds >= HAND_TAKEOVER_IDLE_SEC) {
+          physics.stepAutoPlay(dt);
+        }
+      } else {
+        idleSeconds = 0;
+      }
+
       physics.step(dt);
       draw();
       syncHandles();
 
-      if (physics.isAwake() || sessions.size > 0) {
+      if (shouldKeepLooping()) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         running = false;
@@ -232,6 +264,10 @@ export const cleavePiece: PieceDefinition = {
       if (event.button !== 0 && event.pointerType === 'mouse') {
         return;
       }
+
+      // Immediate 1:1 user takeover on any touch
+      idleSeconds = 0;
+      physics.cancelAutoMomentumForHand();
 
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
@@ -267,11 +303,12 @@ export const cleavePiece: PieceDefinition = {
         hit.heldByPointer = event.pointerId;
         hit.vx = 0;
         hit.vy = 0;
+        hit.targetX = hit.x;
+        hit.targetY = hit.y;
         session.block = hit;
         session.offsetX = hit.x - px;
         session.offsetY = hit.y - py;
 
-        // Stationary press-and-hold fuses the block with its closest neighbor
         session.holdTimer = window.setTimeout(() => {
           if (session.travel < 7 && session.block) {
             const merged = physics.fuseWithNearestNeighbor(session.block);
@@ -279,17 +316,18 @@ export const cleavePiece: PieceDefinition = {
               session.block = merged;
               session.offsetX = merged.x - session.lastX;
               session.offsetY = merged.y - session.lastY;
+              merged.targetX = session.lastX + session.offsetX;
+              merged.targetY = session.lastY + session.offsetY;
               session.fusedDuringHold = true;
               announce('Fused two blocks');
               ensureRunning();
             }
           }
-        }, 360);
+        }, 340);
       }
 
       sessions.set(event.pointerId, session);
       updateCursor(event.clientX, event.clientY);
-      physics.wake(1.2);
       ensureRunning();
     }
 
@@ -300,6 +338,7 @@ export const cleavePiece: PieceDefinition = {
         return;
       }
 
+      idleSeconds = 0;
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
       const py = event.clientY - bounds.top;
@@ -314,15 +353,13 @@ export const cleavePiece: PieceDefinition = {
         window.clearTimeout(session.holdTimer);
       }
 
-      session.vx = session.vx * 0.4 + (dx / dtSec) * 0.6;
-      session.vy = session.vy * 0.4 + (dy / dtSec) * 0.6;
+      session.vx = session.vx * 0.35 + (dx / dtSec) * 0.65;
+      session.vy = session.vy * 0.35 + (dy / dtSec) * 0.65;
 
       if (session.block) {
         physics.modified = true;
-        session.block.x = px + session.offsetX;
-        session.block.y = py + session.offsetY;
-        session.block.vx = session.vx;
-        session.block.vy = session.vy;
+        session.block.targetX = px + session.offsetX;
+        session.block.targetY = py + session.offsetY;
       } else if (session.travel >= 4) {
         physics.plow(px, py, session.vx, session.vy);
       }
@@ -339,28 +376,39 @@ export const cleavePiece: PieceDefinition = {
       window.clearTimeout(session.holdTimer);
       sessions.delete(event.pointerId);
 
+      idleSeconds = 0;
       const now = performance.now();
       const elapsed = now - session.downTime;
       const idleMs = now - session.lastMoveTime;
+      const isTap = !cancelled && session.travel < 7 && elapsed < 300;
 
       if (session.block) {
         const block = session.block;
         block.heldByPointer = null;
 
-        if (!cancelled && !session.fusedDuringHold && session.travel < 7 && elapsed < 300) {
+        if (isTap && !session.fusedDuringHold) {
           if (physics.cleaveBlock(block, session.startX, session.startY)) {
             announce('Split block');
           }
-        } else if (idleMs > 70 || cancelled) {
+        } else if (idleMs > 90 || cancelled) {
           block.vx = 0;
           block.vy = 0;
         } else {
-          block.vx = Math.max(-960, Math.min(960, session.vx * 0.72));
-          block.vy = Math.max(-960, Math.min(960, session.vy * 0.72));
+          // Authoritative heavy shuffleboard release throw
+          block.vx = Math.max(-1650, Math.min(1650, session.vx * 0.95));
+          block.vy = Math.max(-1650, Math.min(1650, session.vy * 0.95));
+        }
+      } else if (isTap) {
+        // Double-tap open ground magnetically packs scattered blocks together
+        if (now - lastGroundTapTime < 340) {
+          physics.triggerSnapPack(0.55);
+          announce('Packed blocks together');
+          lastGroundTapTime = 0;
+        } else {
+          lastGroundTapTime = now;
         }
       }
 
-      physics.wake(1.3);
       ensureRunning();
       updateCursor(event.clientX, event.clientY);
     }
@@ -391,15 +439,19 @@ export const cleavePiece: PieceDefinition = {
     resizeObserver.observe(stage);
 
     syncCanvasSize(initW, initH);
-    // Settle initial packing cleanly before first paint
-    for (let i = 0; i < 18; i++) {
-      physics.step(0.02);
-    }
     draw();
     syncHandles();
     ensureRunning();
 
     return {
+      setPaused(nextPaused: boolean) {
+        paused = nextPaused;
+        if (!paused) {
+          idleSeconds = HAND_TAKEOVER_IDLE_SEC;
+          ensureRunning();
+        }
+      },
+
       reset() {
         for (const s of sessions.values()) {
           window.clearTimeout(s.holdTimer);
@@ -408,9 +460,7 @@ export const cleavePiece: PieceDefinition = {
         delete canvas.dataset.cursor;
         physics.reducedMotion = prefersReducedMotion();
         physics.reset();
-        for (let i = 0; i < 14; i++) {
-          physics.step(0.02);
-        }
+        idleSeconds = HAND_TAKEOVER_IDLE_SEC;
         draw();
         syncHandles();
         ensureRunning();

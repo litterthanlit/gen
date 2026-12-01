@@ -4,10 +4,12 @@ export interface PieceMountContext {
   stage: HTMLElement;
   getTopInset(): number;
   announce(message: string): void;
+  isPaused(): boolean;
   prefersReducedMotion(): boolean;
 }
 
 export interface PieceHandle {
+  setPaused(paused: boolean): void;
   reset(): void;
   destroy(): void;
 }

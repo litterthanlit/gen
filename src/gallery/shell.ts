@@ -22,7 +22,6 @@ export function createGalleryShell(
   const identity = document.createElement('div');
   identity.className = 'strip-identity';
 
-  // Accessible page heading updated to active piece title (said once visually via switcher)
   const srHeading = document.createElement('h1');
   srHeading.className = 'sr-only';
   srHeading.id = 'piece-title';
@@ -54,13 +53,18 @@ export function createGalleryShell(
   const actions = document.createElement('div');
   actions.className = 'strip-actions';
 
+  const pauseButton = document.createElement('button');
+  pauseButton.type = 'button';
+  pauseButton.className = 'strip-button';
+  pauseButton.id = 'piece-pause';
+
   const resetButton = document.createElement('button');
   resetButton.type = 'button';
   resetButton.className = 'strip-button';
   resetButton.id = 'piece-reset';
   resetButton.textContent = 'Reset';
 
-  actions.appendChild(resetButton);
+  actions.append(pauseButton, resetButton);
   strip.append(identity, actions);
 
   const stage = document.createElement('main');
@@ -76,6 +80,7 @@ export function createGalleryShell(
   root.append(strip, stage, liveRegion);
 
   const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let paused = reducedMotionQuery.matches;
   let currentPiece: PieceDefinition | null = null;
   let currentHandle: PieceHandle | null = null;
   let announceTimer = 0;
@@ -92,6 +97,28 @@ export function createGalleryShell(
     const h = strip.getBoundingClientRect().height;
     return Math.max(48, Math.ceil(h));
   }
+
+  function syncPauseControl(): void {
+    pauseButton.textContent = paused ? 'Play' : 'Pause';
+    pauseButton.setAttribute('aria-pressed', paused ? 'true' : 'false');
+    pauseButton.setAttribute(
+      'aria-label',
+      paused ? 'Resume auto-play' : 'Pause auto-play',
+    );
+  }
+
+  function setPaused(next: boolean, notify = true): void {
+    paused = next;
+    syncPauseControl();
+    currentHandle?.setPaused(paused);
+    if (notify) {
+      announce(paused ? 'Paused auto-play' : 'Playing');
+    }
+  }
+
+  pauseButton.addEventListener('click', () => {
+    setPaused(!paused, true);
+  });
 
   resetButton.addEventListener('click', () => {
     currentHandle?.reset();
@@ -135,25 +162,42 @@ export function createGalleryShell(
       window.history.pushState({ piece: next.id }, '', url);
     }
 
+    syncPauseControl();
+
     currentHandle = next.mount({
       stage,
       getTopInset,
       announce,
+      isPaused: () => paused,
       prefersReducedMotion: () => reducedMotionQuery.matches,
     });
   }
+
+  const onReducedMotionChange = (event: MediaQueryListEvent): void => {
+    if (event.matches && !paused) {
+      setPaused(true, false);
+    }
+  };
+  reducedMotionQuery.addEventListener('change', onReducedMotionChange);
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) {
       return;
     }
     const target = event.target as HTMLElement | null;
-    const isInput =
+    const isInteractive =
+      target?.tagName === 'BUTTON' ||
       target?.tagName === 'INPUT' ||
       target?.tagName === 'SELECT' ||
       target?.tagName === 'TEXTAREA';
 
-    if ((event.key === 'r' || event.key === 'R') && !isInput) {
+    if (event.code === 'Space' && !isInteractive) {
+      event.preventDefault();
+      setPaused(!paused, true);
+      return;
+    }
+
+    if ((event.key === 'r' || event.key === 'R') && !isInteractive) {
       event.preventDefault();
       currentHandle?.reset();
       announce(`Reset ${currentPiece?.title ?? 'piece'}`);
@@ -182,6 +226,7 @@ export function createGalleryShell(
     selectPiece: (id: string) => selectPiece(id, true),
     destroy: () => {
       window.clearTimeout(announceTimer);
+      reducedMotionQuery.removeEventListener('change', onReducedMotionChange);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('popstate', onPopState);
       currentHandle?.destroy();
