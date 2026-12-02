@@ -1,13 +1,18 @@
 export interface CleaveMood {
-  base: string;
-  primary: string;
-  secondary: string;
+  outer: string;
+  mid: string;
+  inner: string;
 }
 
 export interface CleavePalette {
   ground: string;
-  veilLight: string;
+  rim: string;
   moods: CleaveMood[];
+}
+
+export interface CleaveAudioHooks {
+  onBlockTap?(area: number, speed: number): void;
+  onWallWave?(moodIndex: number, speed: number): void;
 }
 
 export interface CleaveBlock {
@@ -83,14 +88,14 @@ export function readCleavePalette(): CleavePalette {
   const moods: CleaveMood[] = [];
   for (let i = 0; i < MOOD_COUNT; i++) {
     moods.push({
-      base: token(`--cleave-m${i}-base`),
-      primary: token(`--cleave-m${i}-a`),
-      secondary: token(`--cleave-m${i}-b`),
+      outer: token(`--cleave-m${i}-outer`),
+      mid: token(`--cleave-m${i}-mid`),
+      inner: token(`--cleave-m${i}-inner`),
     });
   }
   return {
     ground: token('--cleave-ground'),
-    veilLight: token('--cleave-veil-light'),
+    rim: token('--cleave-rim'),
     moods,
   };
 }
@@ -118,6 +123,7 @@ export class CleavePhysics {
   lightNodes: LivingLightNode[] = [];
   blooms: FieldBloom[] = [];
   palette: CleavePalette;
+  audioHooks: CleaveAudioHooks = {};
   modified = false;
   elapsed = 0;
 
@@ -126,9 +132,10 @@ export class CleavePhysics {
   moodBlend = 1;
   totalWallWaves = 0;
 
-  /** Smoothly tracked center-of-mass of all blocks so the living gradient follows gracefully */
+  /** Smoothly tracked center-of-mass and kinetic fluid energy */
   packCenterX = 640;
   packCenterY = 400;
+  fluidEnergy = 0;
 
   /** Gentle cursor warmth so the shared light leans organically toward your hand */
   hoverX = 640;
@@ -410,26 +417,24 @@ export class CleavePhysics {
    * Banking any block off a stage wall smoothly shifts the entire shared light field
    * into the next curated mood and draws a silky chromatic tide from the struck wall.
    */
-  private triggerWallWave(block: CleaveBlock, hitX: number, hitY: number, impact: number, wallId: number): void {
+  private triggerWallWave(block: CleaveBlock, hitX: number, hitY: number, impact: number, _wallId: number): void {
     if (impact < 65 || block.wallCooldown > 0) return;
 
     block.wallCooldown = 0.25;
     this.totalWallWaves++;
 
-    let nextMood = (this.moodIndex + 1 + (wallId % 2)) % MOOD_COUNT;
-    if (nextMood === this.moodIndex) {
-      nextMood = (this.moodIndex + 1) % MOOD_COUNT;
-    }
+    const nextMood = (this.moodIndex + 1) % MOOD_COUNT;
     this.prevMoodIndex = this.moodIndex;
     this.moodIndex = nextMood;
     this.moodBlend = this.reducedMotion ? 1 : 0;
+    this.audioHooks.onWallWave?.(nextMood, impact);
 
-    // Gently draw the living cores toward the struck wall so the light washes smoothly across the room
+    // Gently draw the living fluid focus toward the struck wall so the wave washes smoothly across the room
     for (const node of this.lightNodes) {
       const dx = hitX - node.x;
       const dy = hitY - node.y;
       const d = Math.max(1, Math.hypot(dx, dy));
-      const pull = Math.min(240, 90 + impact * 0.16);
+      const pull = Math.min(260, 100 + impact * 0.18);
       node.vx += (dx / d) * pull;
       node.vy += (dy / d) * pull;
     }
@@ -439,11 +444,11 @@ export class CleavePhysics {
       this.blooms.push({
         x: hitX,
         y: hitY,
-        radius: 60,
-        maxRadius: Math.min(diag * 0.92, 380 + impact * 0.4),
+        radius: 50,
+        maxRadius: Math.min(diag * 0.95, 420 + impact * 0.42),
         progress: 0,
         moodIndex: nextMood,
-        strength: Math.min(0.85, 0.45 + impact / 950),
+        strength: Math.min(0.95, 0.55 + impact / 900),
       });
       if (this.blooms.length > 4) {
         this.blooms.splice(0, this.blooms.length - 4);
@@ -744,6 +749,10 @@ export class CleavePhysics {
             if (applyVelocity) {
               const relVx = (B.vx - A.vx) * signX;
               if (relVx < 0) {
+                const impactSpeed = -relVx;
+                if (p === 0 && impactSpeed > 130) {
+                  this.audioHooks.onBlockTap?.(Math.min(mA, mB), impactSpeed);
+                }
                 const imp = (1 + BLOCK_RESTITUTION) * relVx;
                 if (!heldA && !pinAX) A.vx += signX * imp * wA;
                 if (!heldB && !pinBX) B.vx -= signX * imp * wB;
@@ -800,6 +809,10 @@ export class CleavePhysics {
             if (applyVelocity) {
               const relVy = (B.vy - A.vy) * signY;
               if (relVy < 0) {
+                const impactSpeed = -relVy;
+                if (p === 0 && impactSpeed > 130) {
+                  this.audioHooks.onBlockTap?.(Math.min(mA, mB), impactSpeed);
+                }
                 const imp = (1 + BLOCK_RESTITUTION) * relVy;
                 if (!heldA && !pinAY) A.vy += signY * imp * wA;
                 if (!heldB && !pinBY) B.vy -= signY * imp * wB;
@@ -817,7 +830,7 @@ export class CleavePhysics {
     const { minX, minY, maxX, maxY } = this.getStageBounds();
 
     if (this.moodBlend < 1) {
-      this.moodBlend = Math.min(1, this.moodBlend + dt * 0.95);
+      this.moodBlend = Math.min(1, this.moodBlend + dt * 0.9);
     }
 
     const hoverTarget = this.hoverActive && !this.reducedMotion ? 1 : 0;
@@ -826,12 +839,12 @@ export class CleavePhysics {
     // Advance wall tide blooms smoothly
     for (let i = this.blooms.length - 1; i >= 0; i--) {
       const bloom = this.blooms[i];
-      bloom.progress += dt * 0.78;
+      bloom.progress += dt * 0.82;
       if (bloom.progress >= 1) {
         this.blooms.splice(i, 1);
       } else {
         const ease = 1 - Math.pow(1 - bloom.progress, 3);
-        bloom.radius = 60 + ease * (bloom.maxRadius - 60);
+        bloom.radius = 50 + ease * (bloom.maxRadius - 50);
       }
     }
 
@@ -848,6 +861,8 @@ export class CleavePhysics {
         energyY += b.y * w;
       }
     }
+    const targetFluidEnergy = Math.min(1, energySum * 0.28);
+    this.fluidEnergy += (targetFluidEnergy - this.fluidEnergy) * (1 - Math.exp(-4.0 * dt));
     const hasKinetic = energySum > 0.1;
     const kineticX = hasKinetic ? energyX / energySum : this.packCenterX;
     const kineticY = hasKinetic ? energyY / energySum : this.packCenterY;

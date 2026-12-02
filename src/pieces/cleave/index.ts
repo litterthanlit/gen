@@ -1,5 +1,6 @@
 import type { PieceDefinition, PieceMountContext } from '../../gallery/types.ts';
 import { CleavePhysics, type CleaveBlock } from './physics.ts';
+import { CleaveSound } from './sound.ts';
 
 interface PointerSession {
   pointerId: number;
@@ -22,9 +23,9 @@ interface RgbColor {
 }
 
 interface ParsedMood {
-  base: RgbColor;
-  primary: RgbColor;
-  secondary: RgbColor;
+  outer: RgbColor;
+  mid: RgbColor;
+  inner: RgbColor;
 }
 
 function parseCssColor(value: string): RgbColor {
@@ -54,30 +55,30 @@ function parseCssColor(value: string): RgbColor {
       b: Number(match[3]),
     };
   }
-  return { r: 244, g: 247, b: 255 };
+  return { r: 255, g: 245, b: 251 };
 }
 
 function mixRgbObj(a: RgbColor, b: RgbColor, t: number): RgbColor {
   const k = Math.max(0, Math.min(1, t));
   return {
-    r: Math.round(a.r + (b.r - a.r) * k),
-    g: Math.round(a.g + (b.g - a.g) * k),
-    b: Math.round(a.b + (b.b - a.b) * k),
+    r: a.r + (b.r - a.r) * k,
+    g: a.g + (b.g - a.g) * k,
+    b: a.b + (b.b - a.b) * k,
   };
 }
 
 function rgbaOf(color: RgbColor, alpha: number): string {
-  return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(3)})`;
+  return `rgba(${Math.round(color.r)}, ${Math.round(color.g)}, ${Math.round(color.b)}, ${alpha.toFixed(3)})`;
 }
 
 function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 }
 
-/** Subtle frosted architectural glass micro-grain (cached 96x96 tile, zero hexes) */
+/** Subtle frosted architectural micro-grain (cached 96x96 tile, zero hex literals) */
 function buildGrainPattern(
   ctx: CanvasRenderingContext2D,
-  lightRgb: RgbColor,
+  rimRgb: RgbColor,
   groundRgb: RgbColor,
 ): CanvasPattern | null {
   const size = 96;
@@ -95,16 +96,18 @@ function buildGrainPattern(
     let t = Math.imul(s ^ (s >>> 15), 1 | s);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     const v = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    const bright = v > 0.5;
-    const c = bright ? lightRgb : groundRgb;
-    data[i] = c.r;
-    data[i + 1] = c.g;
-    data[i + 2] = c.b;
-    data[i + 3] = Math.round(Math.abs(v - 0.5) * 16);
+    const c = v > 0.5 ? rimRgb : groundRgb;
+    data[i] = Math.round(c.r);
+    data[i + 1] = Math.round(c.g);
+    data[i + 2] = Math.round(c.b);
+    data[i + 3] = Math.round(Math.abs(v - 0.5) * 14);
   }
   tctx.putImageData(img, 0, 0);
   return ctx.createPattern(tile, 'repeat');
 }
+
+const FLUID_W = 136;
+const FLUID_H = 84;
 
 export const cleavePiece: PieceDefinition = {
   id: 'cleave',
@@ -118,7 +121,7 @@ export const cleavePiece: PieceDefinition = {
     const canvas = document.createElement('canvas');
     canvas.className = 'stage-canvas';
     canvas.id = 'cleave-canvas';
-    canvas.setAttribute('aria-label', 'Cleave living light-field block study');
+    canvas.setAttribute('aria-label', 'Cleave fluid light-field block study');
 
     const anchorLayer = document.createElement('div');
     anchorLayer.className = 'anchor-layer';
@@ -130,11 +133,16 @@ export const cleavePiece: PieceDefinition = {
       throw new Error('2D canvas context unavailable.');
     }
 
+    // Compact procedural fluid buffer upscaled smoothly across all slabs (1:1 world coordinates)
     const fieldCanvas = document.createElement('canvas');
+    fieldCanvas.width = FLUID_W;
+    fieldCanvas.height = FLUID_H;
     const fieldCtx = fieldCanvas.getContext('2d');
     if (!fieldCtx) {
       throw new Error('Offscreen 2D canvas context unavailable.');
     }
+    const fieldImg = fieldCtx.createImageData(FLUID_W, FLUID_H);
+    const fieldData = fieldImg.data;
 
     const getBounds = () => stage.getBoundingClientRect();
     const getDpr = () => Math.min(2, Math.max(1, window.devicePixelRatio || 1));
@@ -144,22 +152,28 @@ export const cleavePiece: PieceDefinition = {
     const initH = Math.max(240, initRect.height || window.innerHeight);
 
     const physics = new CleavePhysics(initW, initH, getTopInset(), prefersReducedMotion());
+    const sound = new CleaveSound();
+    sound.muted = prefersReducedMotion();
+    physics.audioHooks = {
+      onBlockTap: (area, speed) => sound.playBlockTap(area, speed),
+      onWallWave: (moodIdx, speed) => sound.playWallWave(moodIdx, speed),
+    };
 
     let groundRgb = parseCssColor(physics.palette.ground);
-    let veilLightRgb = parseCssColor(physics.palette.veilLight);
+    let rimRgb = parseCssColor(physics.palette.rim);
     let parsedMoods: ParsedMood[] = [];
     let grainPattern: CanvasPattern | null = null;
 
     function syncPaletteRgb(): void {
       groundRgb = parseCssColor(physics.palette.ground);
-      veilLightRgb = parseCssColor(physics.palette.veilLight);
+      rimRgb = parseCssColor(physics.palette.rim);
       parsedMoods = physics.palette.moods.map((m) => ({
-        base: parseCssColor(m.base),
-        primary: parseCssColor(m.primary),
-        secondary: parseCssColor(m.secondary),
+        outer: parseCssColor(m.outer),
+        mid: parseCssColor(m.mid),
+        inner: parseCssColor(m.inner),
       }));
       if (ctx) {
-        grainPattern = buildGrainPattern(ctx, veilLightRgb, groundRgb);
+        grainPattern = buildGrainPattern(ctx, rimRgb, groundRgb);
       }
     }
     syncPaletteRgb();
@@ -175,114 +189,134 @@ export const cleavePiece: PieceDefinition = {
       dpr = getDpr();
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
-      // Half-resolution offscreen canvas for silky smooth, band-free shared gradients
-      fieldCanvas.width = Math.max(180, Math.round(w / 2));
-      fieldCanvas.height = Math.max(130, Math.round(h / 2));
     }
 
-    /** Paint ONE rock-steady, silky living light-field shared in exact world coordinates */
-    function renderSharedLightField(): void {
+    /**
+     * Real-time procedural Turrell Ganzfeld fluid colour field.
+     * Renders silky domain-warped liquid light directly into a 136x84 buffer (~0.35ms/frame)
+     * and upscales cleanly so all slabs reveal one unified, vibrant, zero-banding fluid world.
+     */
+    function renderSharedFluidField(): void {
       if (!fieldCtx || parsedMoods.length === 0) return;
-      const fw = fieldCanvas.width;
-      const fh = fieldCanvas.height;
-      const sx = fw / Math.max(1, physics.width);
-      const sy = fh / Math.max(1, physics.height);
 
       const prevMood = parsedMoods[physics.prevMoodIndex % parsedMoods.length];
       const nextMood = parsedMoods[physics.moodIndex % parsedMoods.length];
       const mt = easeInOutQuad(physics.moodBlend);
 
-      const baseRgb = mixRgbObj(prevMood.base, nextMood.base, mt);
-      const primaryRgb = mixRgbObj(prevMood.primary, nextMood.primary, mt);
-      const secondaryRgb = mixRgbObj(prevMood.secondary, nextMood.secondary, mt);
+      const outC = mixRgbObj(prevMood.outer, nextMood.outer, mt);
+      const midC = mixRgbObj(prevMood.mid, nextMood.mid, mt);
+      const inC = mixRgbObj(prevMood.inner, nextMood.inner, mt);
 
-      fieldCtx.setTransform(1, 0, 0, 1, 0, 0);
-      fieldCtx.globalCompositeOperation = 'source-over';
+      const invW = 1 / Math.max(1, physics.width);
+      const invH = 1 / Math.max(1, physics.height);
 
-      // 1. Steady nocturnal sky rising to a luminous frosted lower horizon
-      const skyGrad = fieldCtx.createLinearGradient(0, 0, 0, fh);
-      skyGrad.addColorStop(0, rgbaOf(baseRgb, 1));
-      skyGrad.addColorStop(0.42, rgbaOf(mixRgbObj(baseRgb, primaryRgb, 0.14), 1));
-      skyGrad.addColorStop(0.84, rgbaOf(mixRgbObj(baseRgb, veilLightRgb, 0.36), 1));
-      skyGrad.addColorStop(1, rgbaOf(mixRgbObj(baseRgb, veilLightRgb, 0.78), 1));
-      fieldCtx.fillStyle = skyGrad;
-      fieldCtx.fillRect(0, 0, fw, fh);
+      // Normalized primary & secondary living focus coordinates in [-1, 1]
+      const n0 = physics.lightNodes[0];
+      const n1 = physics.lightNodes[1];
+      const fx = n0 ? n0.x * invW * 2 - 1 : 0;
+      const fy = n0 ? n0.y * invH * 2 - 1 : 0.08;
+      const sx2 = n1 ? n1.x * invW * 2 - 1 : 0.22;
+      const sy2 = n1 ? n1.y * invH * 2 - 1 : 0.2;
 
-      // 2. Optical additive ('screen') compositing for pure, unmuddy luminosity
-      fieldCtx.globalCompositeOperation = 'screen';
-
-      // Stage-anchored soft frosted alabaster flanks (never jump when a single block moves)
-      const flankGrad = fieldCtx.createLinearGradient(0, 0, fw, 0);
-      flankGrad.addColorStop(0, rgbaOf(veilLightRgb, 0.52));
-      flankGrad.addColorStop(0.22, rgbaOf(veilLightRgb, 0.12));
-      flankGrad.addColorStop(0.5, rgbaOf(veilLightRgb, 0));
-      flankGrad.addColorStop(0.78, rgbaOf(veilLightRgb, 0.12));
-      flankGrad.addColorStop(1, rgbaOf(veilLightRgb, 0.52));
-      fieldCtx.fillStyle = flankGrad;
-      fieldCtx.fillRect(0, 0, fw, fh);
-
-      // Smooth circular living light orbs (no jittery rotation or stretching)
-      const baseRef = Math.min(fw, fh);
-      for (const node of physics.lightNodes) {
-        const rgb =
-          node.role === 'primary'
-            ? primaryRgb
-            : node.role === 'secondary'
-              ? secondaryRgb
-              : veilLightRgb;
-
-        const nx = node.x * sx;
-        const ny = node.y * sy;
-        const rad = Math.max(48, baseRef * node.radiusScale);
-
-        const g = fieldCtx.createRadialGradient(nx, ny, rad * 0.02, nx, ny, rad);
-        g.addColorStop(0, rgbaOf(rgb, node.alpha));
-        g.addColorStop(0.4, rgbaOf(rgb, node.alpha * 0.62));
-        g.addColorStop(0.75, rgbaOf(rgb, node.alpha * 0.18));
-        g.addColorStop(1, rgbaOf(rgb, 0));
-        fieldCtx.fillStyle = g;
-        fieldCtx.fillRect(nx - rad, ny - rad, rad * 2, rad * 2);
+      // Active wall-hit liquid wave rings in normalized coordinates
+      const blooms = physics.blooms;
+      const bloomCount = blooms.length;
+      const bX: number[] = [];
+      const bY: number[] = [];
+      const bR: number[] = [];
+      const bS: number[] = [];
+      const minStage = Math.max(1, Math.min(physics.width, physics.height));
+      for (let i = 0; i < bloomCount; i++) {
+        const bl = blooms[i];
+        bX.push(bl.x * invW * 2 - 1);
+        bY.push(bl.y * invH * 2 - 1);
+        bR.push((bl.radius / minStage) * 1.9);
+        bS.push(Math.pow(1 - bl.progress, 1.4) * bl.strength * 0.45);
       }
 
-      // Gentle cursor warmth when hovering smoothly over the canvas
-      if (physics.hoverEnergy > 0.02) {
-        const hx = physics.hoverX * sx;
-        const hy = physics.hoverY * sy;
-        const hr = Math.max(40, baseRef * 0.36);
-        const ha = physics.hoverEnergy * 0.2;
+      const t = physics.reducedMotion ? 0 : physics.elapsed * 0.78;
+      const warpAmp = physics.reducedMotion ? 0.04 : 0.17 + physics.fluidEnergy * 0.09;
+      const aspect = physics.width / Math.max(1, physics.height);
+      const scaleX = Math.min(1.45, Math.max(0.85, aspect * 0.85));
 
-        const hg = fieldCtx.createRadialGradient(hx, hy, hr * 0.04, hx, hy, hr);
-        hg.addColorStop(0, rgbaOf(veilLightRgb, ha));
-        hg.addColorStop(0.5, rgbaOf(secondaryRgb, ha * 0.45));
-        hg.addColorStop(1, rgbaOf(secondaryRgb, 0));
-        fieldCtx.fillStyle = hg;
-        fieldCtx.fillRect(hx - hr, hy - hr, hr * 2, hr * 2);
+      let ptr = 0;
+      for (let py = 0; py < FLUID_H; py++) {
+        const ny = (py / (FLUID_H - 1)) * 2 - 1;
+        const sinNy = Math.sin(ny * 2.25 + t * 0.92);
+        const cosNy = Math.cos(ny * 1.75 - t * 0.62);
+
+        for (let px = 0; px < FLUID_W; px++) {
+          const nx = (px / (FLUID_W - 1)) * 2 - 1;
+
+          // Smooth liquid domain warp (two interwoven currents)
+          const wx = (sinNy * 0.62 + Math.cos((nx - ny) * 1.75 - t * 0.68) * 0.38) * warpAmp;
+          const wy = (Math.cos(nx * 2.05 - t * 0.8) * 0.62 + Math.sin((nx + ny) * 1.65 + t * 0.56) * 0.38) * warpAmp;
+
+          // Ganzfeld architectural aperture centered softly below middle
+          const dx = (nx + wx - fx) * scaleX * 1.06;
+          const dy = (ny + wy - (fy + 0.14)) * 1.08;
+          const dx2 = dx * dx;
+          const dy2 = dy * dy;
+          const euclid = Math.sqrt(dx2 + dy2);
+          const squircle = Math.pow(dx2 * dx2 + dy2 * dy2 + 1e-6, 0.25);
+          const chamberDist = euclid * 0.48 + squircle * 0.56;
+          let v = 1.06 - chamberDist * 0.94;
+
+          // Secondary fluid current lobe braiding organically with the main core
+          const d2x = (nx + wx * 0.75 - sx2) * scaleX;
+          const d2y = ny + wy * 0.75 - sy2;
+          const d2 = Math.sqrt(d2x * d2x + d2y * d2y);
+          const lobe2 = Math.max(0, 1 - d2 * 1.12) * 0.26;
+
+          // Gentle liquid silk ripple across the field
+          const ripple = (Math.sin(dx * 2.5 - dy * 1.9 + t * 0.95) + cosNy * 0.35) * 0.065;
+
+          // Expanding fluid wave crests from wall impacts
+          let wave = 0;
+          for (let bi = 0; bi < bloomCount; bi++) {
+            const bx = (nx - bX[bi]) * scaleX;
+            const by = ny - bY[bi];
+            const dist = Math.sqrt(bx * bx + by * by);
+            const ring = (dist - bR[bi]) / 0.28;
+            wave += Math.exp(-ring * ring) * bS[bi];
+          }
+
+          let c = v + lobe2 + ripple + wave;
+          if (c < 0) c = 0;
+          else if (c > 1) c = 1;
+
+          // Pure 3-stop smoothstep colour ramp (outer -> mid -> inner, zero gray mud)
+          let r: number;
+          let g: number;
+          let b: number;
+          if (c < 0.52) {
+            const k = c / 0.52;
+            const s = k * k * (3 - 2 * k);
+            r = outC.r + (midC.r - outC.r) * s;
+            g = outC.g + (midC.g - outC.g) * s;
+            b = outC.b + (midC.b - outC.b) * s;
+          } else {
+            const k = (c - 0.52) / 0.48;
+            const s = k * k * (3 - 2 * k);
+            r = midC.r + (inC.r - midC.r) * s;
+            g = midC.g + (inC.g - midC.g) * s;
+            b = midC.b + (inC.b - midC.b) * s;
+          }
+
+          fieldData[ptr++] = r;
+          fieldData[ptr++] = g;
+          fieldData[ptr++] = b;
+          fieldData[ptr++] = 255;
+        }
       }
 
-      // Smooth wall-impact chromatic tides sweeping across the shared canvas
-      for (const bloom of physics.blooms) {
-        const mood = parsedMoods[bloom.moodIndex % parsedMoods.length] ?? nextMood;
-        const fade = Math.pow(1 - bloom.progress, 1.45) * bloom.strength;
-        const bx = bloom.x * sx;
-        const by = bloom.y * sy;
-        const br = Math.max(28, bloom.radius * ((sx + sy) * 0.5));
-
-        const bg = fieldCtx.createRadialGradient(bx, by, br * 0.04, bx, by, br);
-        bg.addColorStop(0, rgbaOf(veilLightRgb, fade * 0.68));
-        bg.addColorStop(0.38, rgbaOf(mood.primary, fade * 0.62));
-        bg.addColorStop(0.76, rgbaOf(mood.secondary, fade * 0.22));
-        bg.addColorStop(1, rgbaOf(mood.secondary, 0));
-        fieldCtx.fillStyle = bg;
-        fieldCtx.fillRect(bx - br, by - br, br * 2, br * 2);
-      }
-
-      fieldCtx.globalCompositeOperation = 'source-over';
+      fieldCtx.putImageData(fieldImg, 0, 0);
     }
 
     function draw(): void {
       if (!ctx) return;
 
-      renderSharedLightField();
+      renderSharedFluidField();
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = physics.palette.ground;
@@ -290,8 +324,8 @@ export const cleavePiece: PieceDefinition = {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
 
-      // Draw non-held blocks first, then held blocks on top;
-      // every block reveals the exact 1:1 world region of the shared living gradient (zero jitter)
+      // Draw non-held slabs first, then held slabs elevated on top;
+      // every slab clips 1:1 into the ONE shared fluid gradient canvas
       for (let pass = 0; pass < 2; pass++) {
         for (const b of physics.blocks) {
           const isHeld = b.heldByPointer !== null;
@@ -307,7 +341,7 @@ export const cleavePiece: PieceDefinition = {
 
           if (isHeld) {
             ctx.save();
-            ctx.shadowColor = rgbaOf(groundRgb, 0.8);
+            ctx.shadowColor = rgbaOf(groundRgb, 0.78);
             ctx.shadowBlur = 24;
             ctx.shadowOffsetX = 0;
             ctx.shadowOffsetY = 10;
@@ -330,9 +364,9 @@ export const cleavePiece: PieceDefinition = {
           }
           ctx.restore();
 
-          // Crisp architectural glass edge catchlight
+          // Subtle luminous glass rim catchlight
           ctx.save();
-          ctx.strokeStyle = rgbaOf(veilLightRgb, isHeld ? 0.42 : 0.18);
+          ctx.strokeStyle = rgbaOf(rimRgb, isHeld ? 0.45 : 0.2);
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.roundRect(x + 0.5, y + 0.5, Math.max(1, drawW - 1), Math.max(1, drawH - 1), r);
@@ -360,6 +394,7 @@ export const cleavePiece: PieceDefinition = {
           btn.dataset.blockId = String(b.id);
 
           btn.addEventListener('keydown', (event: KeyboardEvent) => {
+            sound.unlock();
             const target = physics.blocks.find((item) => item.id === b.id);
             if (!target) return;
 
@@ -423,7 +458,9 @@ export const cleavePiece: PieceDefinition = {
       const dt = (now - lastTime) / 1000;
       lastTime = now;
 
-      physics.reducedMotion = prefersReducedMotion();
+      const reduced = prefersReducedMotion();
+      physics.reducedMotion = reduced;
+      sound.muted = reduced;
       physics.step(dt);
       draw();
       syncHandles();
@@ -457,6 +494,8 @@ export const cleavePiece: PieceDefinition = {
       if (event.button !== 0 && event.pointerType === 'mouse') {
         return;
       }
+
+      sound.unlock();
 
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
@@ -579,7 +618,6 @@ export const cleavePiece: PieceDefinition = {
               rawVy = (latest.y - anchor.y) / spanSec;
             }
           }
-          // Effortless, snappy flick across the room to bank off any wall
           let vx = rawVx * 1.22;
           let vy = rawVy * 1.22;
           const speed = Math.hypot(vx, vy);
@@ -636,6 +674,7 @@ export const cleavePiece: PieceDefinition = {
         sessions.clear();
         delete canvas.dataset.cursor;
         physics.reducedMotion = prefersReducedMotion();
+        sound.muted = physics.reducedMotion;
         physics.reset();
         syncPaletteRgb();
         draw();
@@ -646,6 +685,7 @@ export const cleavePiece: PieceDefinition = {
       destroy() {
         window.cancelAnimationFrame(rafId);
         resizeObserver.disconnect();
+        sound.destroy();
         canvas.remove();
         anchorLayer.remove();
       },
