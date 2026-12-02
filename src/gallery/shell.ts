@@ -1,8 +1,42 @@
-import type { PieceDefinition, PieceHandle } from './types.ts';
+import type { PieceDefinition, PieceHandle, PieceTheme } from './types.ts';
 
 export interface GalleryShell {
   selectPiece(id: string): void;
+  setTheme(theme: PieceTheme): void;
   destroy(): void;
+}
+
+const THEME_STORAGE_KEY = 'gen-theme';
+
+const SUN_ICON =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">' +
+  '<circle cx="8" cy="8" r="3"/>' +
+  '<path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06"/>' +
+  '</svg>';
+
+const MOON_ICON =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M13.25 9.85A5.5 5.5 0 0 1 6.15 2.75a5.5 5.5 0 1 0 7.1 7.1Z"/>' +
+  '</svg>';
+
+function parseTheme(value: string | null): PieceTheme | null {
+  return value === 'light' || value === 'dark' ? value : null;
+}
+
+function readStoredTheme(): PieceTheme | null {
+  try {
+    return parseTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredTheme(theme: PieceTheme): void {
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // Storage unavailable (private browsing / sandbox)
+  }
 }
 
 export function createGalleryShell(
@@ -54,13 +88,18 @@ export function createGalleryShell(
   const actions = document.createElement('div');
   actions.className = 'strip-actions';
 
+  const themeButton = document.createElement('button');
+  themeButton.type = 'button';
+  themeButton.className = 'strip-button strip-button--icon';
+  themeButton.id = 'theme-toggle';
+
   const resetButton = document.createElement('button');
   resetButton.type = 'button';
   resetButton.className = 'strip-button';
   resetButton.id = 'piece-reset';
   resetButton.textContent = 'Reset';
 
-  actions.appendChild(resetButton);
+  actions.append(themeButton, resetButton);
   strip.append(identity, actions);
 
   const stage = document.createElement('main');
@@ -80,6 +119,10 @@ export function createGalleryShell(
   let currentHandle: PieceHandle | null = null;
   let announceTimer = 0;
 
+  const urlTheme = parseTheme(new URLSearchParams(window.location.search).get('theme'));
+  let userTheme: PieceTheme | null = urlTheme ?? readStoredTheme();
+  let activeTheme: PieceTheme = userTheme ?? pieces[0].theme;
+
   function announce(message: string): void {
     window.clearTimeout(announceTimer);
     liveRegion.textContent = '';
@@ -92,6 +135,33 @@ export function createGalleryShell(
     const h = strip.getBoundingClientRect().height;
     return Math.max(48, Math.ceil(h));
   }
+
+  function syncThemeButton(theme: PieceTheme): void {
+    const isLight = theme === 'light';
+    const label = isLight ? 'Switch to dark mode' : 'Switch to light mode';
+    themeButton.innerHTML = isLight ? MOON_ICON : SUN_ICON;
+    themeButton.setAttribute('aria-label', label);
+    themeButton.setAttribute('aria-pressed', String(isLight));
+    themeButton.title = label;
+  }
+
+  function applyTheme(theme: PieceTheme, persist = false, shouldAnnounce = false): void {
+    activeTheme = theme;
+    if (persist) {
+      userTheme = theme;
+      writeStoredTheme(theme);
+    }
+    document.documentElement.dataset.theme = theme;
+    syncThemeButton(theme);
+    currentHandle?.onThemeChange?.(theme);
+    if (shouldAnnounce) {
+      announce(theme === 'light' ? 'Light mode' : 'Dark mode');
+    }
+  }
+
+  themeButton.addEventListener('click', () => {
+    applyTheme(activeTheme === 'light' ? 'dark' : 'light', true, true);
+  });
 
   resetButton.addEventListener('click', () => {
     currentHandle?.reset();
@@ -114,9 +184,11 @@ export function createGalleryShell(
     stage.innerHTML = '';
 
     currentPiece = next;
-    document.documentElement.dataset.theme = next.theme;
+    activeTheme = userTheme ?? next.theme;
+    document.documentElement.dataset.theme = activeTheme;
     document.documentElement.dataset.piece = next.id;
     document.title = `${next.title} — gen`;
+    syncThemeButton(activeTheme);
 
     srHeading.textContent = next.title;
     hintEl.textContent = next.hint;
@@ -160,6 +232,12 @@ export function createGalleryShell(
       return;
     }
 
+    if ((event.key === 't' || event.key === 'T') && !isInput) {
+      event.preventDefault();
+      applyTheme(activeTheme === 'light' ? 'dark' : 'light', true, true);
+      return;
+    }
+
     if (pieces.length > 1 && (event.key === '[' || event.key === ']')) {
       event.preventDefault();
       const idx = pieces.findIndex((p) => p.id === currentPiece?.id);
@@ -172,6 +250,10 @@ export function createGalleryShell(
   window.addEventListener('keydown', onKeyDown);
 
   const onPopState = (): void => {
+    const popTheme = parseTheme(new URLSearchParams(window.location.search).get('theme'));
+    if (popTheme) {
+      userTheme = popTheme;
+    }
     selectPiece(resolvePieceFromUrl().id, false);
   };
   window.addEventListener('popstate', onPopState);
@@ -180,6 +262,7 @@ export function createGalleryShell(
 
   return {
     selectPiece: (id: string) => selectPiece(id, true),
+    setTheme: (theme: PieceTheme) => applyTheme(theme, true, false),
     destroy: () => {
       window.clearTimeout(announceTimer);
       window.removeEventListener('keydown', onKeyDown);

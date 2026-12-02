@@ -8,6 +8,7 @@ export interface CleaveMood {
 export interface CleavePalette {
   ground: string;
   rim: string;
+  shadow: string;
   moods: CleaveMood[];
 }
 
@@ -99,6 +100,7 @@ export function readCleavePalette(): CleavePalette {
   return {
     ground: token('--cleave-ground'),
     rim: token('--cleave-rim'),
+    shadow: token('--cleave-shadow'),
     moods,
   };
 }

@@ -234,6 +234,17 @@ body {
   outline-offset: calc(var(--hairline) * 2);
 }
 
+.strip-button--icon {
+  width: var(--control-sm);
+  padding: 0;
+}
+
+.strip-button--icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
 /* 44px coarse pointer touch targets without inflating visual height */
 @media (pointer: coarse) {
   .strip-button::before,

@@ -61,8 +61,6 @@
   --press-scale: 0.98;
 
   /* Piece 01 · Cleave palette (8 curated fluid light worlds from Cosmos inspo) */
-  --cleave-ground: #07080d;
-  --cleave-rim: #f7f8fc;
 
   /* 0 · Liquid Prism (IMG_1214: obsidian -> Klein blue -> solar tangerine -> orchid) */
   --cleave-m0-c0: #070a18;
@@ -112,11 +110,7 @@
   --cleave-m7-c2: #ff8878;
   --cleave-m7-c3: #ffe3d4;
 
-  /* Piece 02 · Accordion palette (darkroom carbon mortar & matte slabs) */
-  --accordion-ground: #0a0908;
-  --accordion-obsidian: #181614;
-  --accordion-umber: #28231f;
-  --accordion-bone: #efeae0;
+  /* Piece 02 · Accordion shared Bauhaus accents */
   --accordion-vermilion: #d93829;
   --accordion-amber: #f09a22;
   --accordion-cobalt: #2463cc;
@@ -160,6 +154,16 @@
   --control-bg: color-mix(in oklab, var(--surface-1) 82%, transparent);
   --control-bg-hover: var(--surface-2);
   --control-bg-active: var(--surface-3);
+
+  /* Piece surfaces in light world */
+  --cleave-ground: #f4f1ec;
+  --cleave-rim: #141210;
+  --cleave-shadow: #1c1916;
+
+  --accordion-ground: #f4f1ec;
+  --accordion-obsidian: #e4dfd7;
+  --accordion-umber: #cfc7bc;
+  --accordion-bone: #181614;
 }
 
 /* Darkroom world (warm carbon ground & quiet bone ink) */
@@ -185,6 +189,16 @@
   --control-bg: color-mix(in oklab, var(--surface-1) 84%, transparent);
   --control-bg-hover: var(--surface-2);
   --control-bg-active: var(--surface-3);
+
+  /* Piece surfaces in darkroom world */
+  --cleave-ground: #07080d;
+  --cleave-rim: #f7f8fc;
+  --cleave-shadow: #04050a;
+
+  --accordion-ground: #0a0908;
+  --accordion-obsidian: #181614;
+  --accordion-umber: #28231f;
+  --accordion-bone: #efeae0;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -163,12 +163,16 @@ export const cleavePiece: PieceDefinition = {
 
     let groundRgb = parseCssColor(physics.palette.ground);
     let rimRgb = parseCssColor(physics.palette.rim);
+    let shadowRgb = parseCssColor(physics.palette.shadow);
+    let isLightMode = document.documentElement.dataset.theme === 'light';
     let parsedMoods: ParsedMood[] = [];
     let grainPattern: CanvasPattern | null = null;
 
     function syncPaletteRgb(): void {
+      isLightMode = document.documentElement.dataset.theme === 'light';
       groundRgb = parseCssColor(physics.palette.ground);
       rimRgb = parseCssColor(physics.palette.rim);
+      shadowRgb = parseCssColor(physics.palette.shadow);
       parsedMoods = physics.palette.moods.map((m) => ({
         c0: parseCssColor(m.c0),
         c1: parseCssColor(m.c1),
@@ -352,12 +356,15 @@ export const cleavePiece: PieceDefinition = {
           const y = b.y - drawH * 0.5;
           const r = Math.min(3, Math.min(drawW, drawH) * 0.14);
 
-          if (isHeld) {
+          if (isHeld || isLightMode) {
             ctx.save();
-            ctx.shadowColor = rgbaOf(groundRgb, 0.78);
-            ctx.shadowBlur = 24;
+            ctx.shadowColor = rgbaOf(
+              shadowRgb,
+              isHeld ? (isLightMode ? 0.24 : 0.78) : 0.09,
+            );
+            ctx.shadowBlur = isHeld ? (isLightMode ? 22 : 24) : 10;
             ctx.shadowOffsetX = 0;
-            ctx.shadowOffsetY = 10;
+            ctx.shadowOffsetY = isHeld ? (isLightMode ? 8 : 10) : 3;
             ctx.fillStyle = rgbaOf(groundRgb, 0.96);
             ctx.beginPath();
             ctx.roundRect(x, y, drawW, drawH, r);
@@ -377,9 +384,12 @@ export const cleavePiece: PieceDefinition = {
           }
           ctx.restore();
 
-          // Subtle luminous glass rim catchlight
+          // Subtle luminous catchlight in dark mode, fine architectural hairline in light mode
           ctx.save();
-          ctx.strokeStyle = rgbaOf(rimRgb, isHeld ? 0.45 : 0.2);
+          ctx.strokeStyle = rgbaOf(
+            rimRgb,
+            isLightMode ? (isHeld ? 0.26 : 0.14) : isHeld ? 0.45 : 0.2,
+          );
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.roundRect(x + 0.5, y + 0.5, Math.max(1, drawW - 1), Math.max(1, drawH - 1), r);
@@ -693,6 +703,12 @@ export const cleavePiece: PieceDefinition = {
         draw();
         syncHandles();
         ensureRunning();
+      },
+
+      onThemeChange() {
+        physics.refreshPalette();
+        syncPaletteRgb();
+        draw();
       },
 
       destroy() {

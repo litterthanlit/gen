@@ -9,6 +9,7 @@ export interface PieceMountContext {
 
 export interface PieceHandle {
   reset(): void;
+  onThemeChange?(theme: PieceTheme): void;
   destroy(): void;
 }
 
