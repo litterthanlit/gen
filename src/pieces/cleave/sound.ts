@@ -1,17 +1,17 @@
 /**
- * World-matched ambient Web Audio synthesizer for Cleave.
- * Each visual light world carries its own musical scale and tactile instrument timbre
- * (warm felt synth, crystalline glacier glass, or organic wooden marimba) routed through
- * a soft low-passed room delay bus. Zero audio assets or UI chrome.
+ * Calm, world-matched ambient Web Audio synthesizer for Cleave.
+ * Each visual light world carries its own warm low-register scale and soft timbre
+ * (warm felt synth, muted glacier glass, or soft wooden marimba) routed through
+ * a velvet low-passed room delay bus with density throttling so fast breaks stay serene.
  */
 
 type TimbreKind = 'felt' | 'glass' | 'wood';
 
 interface WorldVoice {
   timbre: TimbreKind;
-  /** Frequency table (low monolith -> bright small tile) */
+  /** Warm mid-low frequency table (deep monolith -> gentle small tile) */
   scale: readonly number[];
-  /** Warm 3-note ambient chord strummed when a wall hit shifts into this world */
+  /** Unhurried 3-note ambient chord strummed softly when a wall hit shifts into this world */
   chord: readonly [number, number, number];
 }
 
@@ -20,50 +20,50 @@ const WORLD_VOICES: readonly WorldVoice[] = [
   // 0 · Liquid Prism — warm Lydian felt synth (Fmaj9)
   {
     timbre: 'felt',
-    scale: [174.61, 196.0, 220.0, 261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 659.25],
-    chord: [174.61, 261.63, 329.63],
+    scale: [130.81, 146.83, 174.61, 196.0, 220.0, 261.63, 293.66, 329.63, 392.0, 440.0],
+    chord: [130.81, 196.0, 261.63],
   },
   // 1 · Aurora Portal — dreamy synth bell-felt (Ebmaj9)
   {
     timbre: 'felt',
-    scale: [155.56, 174.61, 196.0, 233.08, 261.63, 311.13, 349.23, 392.0, 466.16, 587.33],
-    chord: [155.56, 233.08, 349.23],
+    scale: [116.54, 130.81, 155.56, 174.61, 196.0, 233.08, 261.63, 311.13, 349.23, 392.0],
+    chord: [155.56, 233.08, 311.13],
   },
-  // 2 · Glacier Glass — cool crystalline glass harmonica (D Dorian / pentatonic)
+  // 2 · Glacier Glass — soft muted glass harmonica (D Dorian / pentatonic)
   {
     timbre: 'glass',
-    scale: [196.0, 220.0, 261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 783.99],
-    chord: [220.0, 329.63, 493.88],
+    scale: [146.83, 164.81, 196.0, 220.0, 261.63, 293.66, 329.63, 392.0, 440.0, 493.88],
+    chord: [146.83, 220.0, 329.63],
   },
-  // 3 · KLEUR Spectrum — luminous chromatic felt pluck (Cmaj9)
+  // 3 · KLEUR Spectrum — warm chromatic felt pluck (Cmaj9)
   {
     timbre: 'felt',
-    scale: [164.81, 196.0, 220.0, 246.94, 293.66, 329.63, 392.0, 493.88, 587.33, 659.25],
-    chord: [196.0, 293.66, 392.0],
+    scale: [130.81, 146.83, 164.81, 196.0, 220.0, 246.94, 293.66, 329.63, 392.0, 440.0],
+    chord: [130.81, 196.0, 293.66],
   },
-  // 4 · Klein Void — deep resonant glass chimes (Bb Lydian)
+  // 4 · Klein Void — deep resonant glass bowls (Bb Lydian)
   {
     timbre: 'glass',
-    scale: [146.83, 174.61, 220.0, 233.08, 293.66, 349.23, 440.0, 523.25, 587.33, 698.46],
-    chord: [146.83, 220.0, 349.23],
+    scale: [116.54, 146.83, 174.61, 196.0, 220.0, 233.08, 293.66, 349.23, 392.0, 440.0],
+    chord: [116.54, 174.61, 293.66],
   },
-  // 5 · Meadow Drift — earthy wooden marimba / kalimba (G major pentatonic)
+  // 5 · Meadow Drift — earthy soft wooden marimba (G major pentatonic)
   {
     timbre: 'wood',
-    scale: [196.0, 220.0, 246.94, 293.66, 329.63, 392.0, 440.0, 493.88, 587.33, 659.25],
-    chord: [196.0, 293.66, 369.99],
+    scale: [146.83, 164.81, 196.0, 220.0, 246.94, 293.66, 329.63, 392.0, 440.0, 493.88],
+    chord: [146.83, 196.0, 293.66],
   },
   // 6 · Golden Ridge — warm acoustic wooden tones (D major pentatonic)
   {
     timbre: 'wood',
-    scale: [146.83, 164.81, 185.0, 220.0, 246.94, 293.66, 329.63, 369.99, 440.0, 587.33],
+    scale: [110.0, 146.83, 164.81, 185.0, 220.0, 246.94, 293.66, 329.63, 369.99, 440.0],
     chord: [146.83, 220.0, 277.18],
   },
-  // 7 · Turrell Ganzfeld — luminous pure glass-felt resonance (A major 9)
+  // 7 · Turrell Ganzfeld — serene pure glass-felt resonance (A major 9)
   {
     timbre: 'glass',
-    scale: [164.81, 185.0, 220.0, 246.94, 277.18, 329.63, 440.0, 493.88, 554.37, 659.25],
-    chord: [220.0, 329.63, 493.88],
+    scale: [110.0, 138.59, 164.81, 185.0, 220.0, 246.94, 277.18, 329.63, 369.99, 440.0],
+    chord: [164.81, 220.0, 329.63],
   },
 ];
 
@@ -82,6 +82,8 @@ export class CleaveSound {
   private lastTapAt = 0;
   private lastWallAt = 0;
   private lastGrabAt = 0;
+  private recentEnergy = 0;
+  private lastEnergyAt = 0;
   muted = false;
 
   unlock(): void {
@@ -95,42 +97,42 @@ export class CleaveSound {
         const ctx = new AudioCtor();
         this.ctx = ctx;
 
-        // Warm master low-pass to keep all harmonics silky and non-fatiguing
+        // Deep warm master low-pass so every note stays pillowy and calm
         const masterLp = ctx.createBiquadFilter();
         masterLp.type = 'lowpass';
-        masterLp.frequency.value = 3400;
-        masterLp.Q.value = 0.5;
+        masterLp.frequency.value = 1850;
+        masterLp.Q.value = 0.45;
 
         const masterGain = ctx.createGain();
-        masterGain.gain.value = 0.9;
+        masterGain.gain.value = 0.68;
 
         masterLp.connect(masterGain);
         masterGain.connect(ctx.destination);
 
         // Dry path
         const dry = ctx.createGain();
-        dry.gain.value = 0.85;
+        dry.gain.value = 0.78;
         dry.connect(masterLp);
         this.dryBus = dry;
 
-        // Gentle dual-tap ambient room shimmer (145ms + 225ms damped feedback)
+        // Soft, spacious room tail (180ms + 290ms warm damped feedback)
         const wetSend = ctx.createGain();
-        wetSend.gain.value = 0.34;
+        wetSend.gain.value = 0.36;
         this.wetSend = wetSend;
 
-        const d1 = ctx.createDelay(0.5);
-        d1.delayTime.value = 0.145;
-        const d2 = ctx.createDelay(0.5);
-        d2.delayTime.value = 0.225;
+        const d1 = ctx.createDelay(0.6);
+        d1.delayTime.value = 0.18;
+        const d2 = ctx.createDelay(0.6);
+        d2.delayTime.value = 0.29;
 
         const dampLp = ctx.createBiquadFilter();
         dampLp.type = 'lowpass';
-        dampLp.frequency.value = 1650;
+        dampLp.frequency.value = 1150;
 
         const fb1 = ctx.createGain();
-        fb1.gain.value = 0.22;
+        fb1.gain.value = 0.24;
         const fb2 = ctx.createGain();
-        fb2.gain.value = 0.18;
+        fb2.gain.value = 0.2;
 
         wetSend.connect(d1);
         wetSend.connect(d2);
@@ -167,11 +169,11 @@ export class CleaveSound {
     }
   }
 
-  /** Whisper-soft tactile pickup pulse when lifting a slab */
+  /** Hushed sub-warmth when lifting a slab */
   playGrab(area: number, moodIndex: number): void {
     if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    if (now - this.lastGrabAt < 0.08) return;
+    if (now - this.lastGrabAt < 0.24) return;
     this.lastGrabAt = now;
 
     const voice = this.getVoice(moodIndex);
@@ -180,143 +182,126 @@ export class CleaveSound {
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz * 0.92, now);
-    osc.frequency.exponentialRampToValueAtTime(hz, now + 0.035);
+    osc.frequency.setValueAtTime(hz * 0.94, now);
+    osc.frequency.exponentialRampToValueAtTime(hz, now + 0.055);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.024, now + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    gain.gain.linearRampToValueAtTime(0.016, now + 0.018);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
 
     osc.connect(gain);
-    this.connectVoice(gain, 0.2);
+    this.connectVoice(gain, 0.25);
     osc.start(now);
-    osc.stop(now + 0.11);
+    osc.stop(now + 0.16);
   }
 
-  /** World-matched tactile tap when two slabs collide */
+  /** Calm, spacious tone on meaningful slab collisions (density-throttled so cluster breaks stay unhurried) */
   playBlockTap(area: number, impactSpeed: number, moodIndex: number): void {
     if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    // Ignore gentle settling nudges so blocks never chatter
+    if (impactSpeed < 195) return;
+
     const now = this.ctx.currentTime;
-    if (now - this.lastTapAt < 0.034) return;
+    const dt = Math.max(0, now - this.lastEnergyAt);
+    this.recentEnergy = Math.max(0, this.recentEnergy * Math.exp(-dt * 2.2));
+    this.lastEnergyAt = now;
+
+    // Adaptive spacing: calm 150ms minimum gap, widening up to 310ms during busy multi-slab breaks
+    const minGap = 0.15 + Math.min(0.16, this.recentEnergy * 0.055);
+    if (now - this.lastTapAt < minGap) return;
     this.lastTapAt = now;
+    this.recentEnergy = Math.min(3.5, this.recentEnergy + 1);
 
     const voice = this.getVoice(moodIndex);
-    const intensity = Math.max(0.08, Math.min(1, (impactSpeed - 110) / 1000));
-    const baseHz = areaToScaleHz(area, voice.scale) * (0.994 + Math.random() * 0.012);
-    const peak = 0.02 + intensity * 0.082;
+    const intensity = Math.max(0.12, Math.min(1, (impactSpeed - 195) / 950));
+    const baseHz = areaToScaleHz(area, voice.scale) * (0.996 + Math.random() * 0.008);
+    const densityDuck = 1 / (1 + this.recentEnergy * 0.18);
+    const peak = (0.018 + intensity * 0.052) * densityDuck;
 
     if (voice.timbre === 'wood') {
-      // Organic warm marimba / kalimba resonance + crisp short mallet harmonic
+      // Soft rounded wooden marimba resonance (pillowy felt mallet attack)
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(baseHz * 1.06, now);
-      osc.frequency.exponentialRampToValueAtTime(baseHz, now + 0.014);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseHz * 1.025, now);
+      osc.frequency.exponentialRampToValueAtTime(baseHz, now + 0.022);
 
+      const dur = 0.28 + (1 - Math.min(1, baseHz / 500)) * 0.14;
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(peak, now + 0.003);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14 + (1 - Math.min(1, baseHz / 700)) * 0.09);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
       osc.connect(gain);
-      this.connectVoice(gain, 0.35);
+      this.connectVoice(gain, 0.42);
       osc.start(now);
-      osc.stop(now + 0.25);
-
-      // Short wooden 4th-harmonic mallet click
-      const click = this.ctx.createOscillator();
-      const cGain = this.ctx.createGain();
-      click.type = 'sine';
-      click.frequency.setValueAtTime(baseHz * 3.98, now);
-      cGain.gain.setValueAtTime(0.0001, now);
-      cGain.gain.linearRampToValueAtTime(peak * 0.26, now + 0.002);
-      cGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
-
-      click.connect(cGain);
-      this.connectVoice(cGain, 0.1);
-      click.start(now);
-      click.stop(now + 0.024);
+      osc.stop(now + dur + 0.03);
     } else if (voice.timbre === 'glass') {
-      // Crystalline glass harmonica / water-bell overtones
+      // Warm singing-bowl glass resonance with gentle soft bloom
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(baseHz, now);
 
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(peak * 0.9, now + 0.005);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+      gain.gain.linearRampToValueAtTime(peak * 0.85, now + 0.022);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
 
       osc.connect(gain);
       this.connectVoice(gain, 0.72);
       osc.start(now);
-      osc.stop(now + 0.3);
-
-      const shimmer = this.ctx.createOscillator();
-      const sGain = this.ctx.createGain();
-      shimmer.type = 'sine';
-      shimmer.frequency.setValueAtTime(baseHz * 2.0, now);
-      sGain.gain.setValueAtTime(0.0001, now);
-      sGain.gain.linearRampToValueAtTime(peak * 0.22 * intensity, now + 0.004);
-      sGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
-
-      shimmer.connect(sGain);
-      this.connectVoice(sGain, 0.8);
-      shimmer.start(now);
-      shimmer.stop(now + 0.15);
+      osc.stop(now + 0.56);
     } else {
-      // Warm felt synth pluck (subtle chorus detune between two soft oscillators)
-      const detunes = [-0.0025, 0.0025];
+      // Soft felt synth bloom (gently detuned pair, mellow attack)
+      const detunes = [-0.0022, 0.0022];
       for (const det of detunes) {
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
-        osc.type = det < 0 ? 'triangle' : 'sine';
+        osc.type = 'sine';
         osc.frequency.setValueAtTime(baseHz * (1 + det), now);
 
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(peak * 0.52, now + 0.007);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+        gain.gain.linearRampToValueAtTime(peak * 0.5, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
 
         osc.connect(gain);
-        this.connectVoice(gain, 0.58);
+        this.connectVoice(gain, 0.62);
         osc.start(now);
-        osc.stop(now + 0.26);
+        osc.stop(now + 0.48);
       }
     }
   }
 
-  /** Lush 3-note strummed ambient chord matched to the newly entered visual mood */
+  /** Unhurried, warm 3-note ambient swell when a wall hit shifts into a new colour world */
   playWallWave(moodIndex: number, impactSpeed: number): void {
     if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    if (now - this.lastWallAt < 0.14) return;
+    if (now - this.lastWallAt < 0.48) return;
     this.lastWallAt = now;
 
     const voice = this.getVoice(moodIndex);
-    const intensity = Math.max(0.28, Math.min(1, impactSpeed / 950));
-    const basePeak = 0.026 + intensity * 0.044;
+    const intensity = Math.max(0.25, Math.min(1, impactSpeed / 1000));
+    const basePeak = 0.02 + intensity * 0.032;
 
     const chord = voice.chord;
-    const waveType: OscillatorType =
-      voice.timbre === 'wood' ? 'triangle' : voice.timbre === 'glass' ? 'sine' : 'triangle';
-    const decay = voice.timbre === 'wood' ? 0.36 : voice.timbre === 'glass' ? 0.62 : 0.54;
-    const wet = voice.timbre === 'wood' ? 0.45 : 0.85;
+    const decay = voice.timbre === 'wood' ? 0.62 : 0.96;
+    const wet = voice.timbre === 'wood' ? 0.52 : 0.82;
 
     for (let i = 0; i < chord.length; i++) {
-      const t0 = now + i * 0.032;
+      const t0 = now + i * 0.068;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-      osc.type = i === 2 ? 'sine' : waveType;
+      osc.type = i === 0 && voice.timbre === 'felt' ? 'triangle' : 'sine';
       osc.frequency.setValueAtTime(chord[i], t0);
 
-      const notePeak = basePeak * (i === 0 ? 0.9 : i === 1 ? 0.62 : 0.46);
+      const notePeak = basePeak * (i === 0 ? 0.88 : i === 1 ? 0.6 : 0.44);
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(notePeak, t0 + 0.018);
+      gain.gain.linearRampToValueAtTime(notePeak, t0 + 0.045);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
 
       osc.connect(gain);
       this.connectVoice(gain, wet);
       osc.start(t0);
-      osc.stop(t0 + decay + 0.04);
+      osc.stop(t0 + decay + 0.06);
     }
   }
 
