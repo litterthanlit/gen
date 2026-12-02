@@ -37,7 +37,6 @@ export interface LivingLightNode {
   alpha: number;
   phase: number;
   speed: number;
-  /** 'primary' | 'secondary' | 'veil' role within the active curated mood */
   role: 'primary' | 'secondary' | 'veil';
 }
 
@@ -51,14 +50,6 @@ export interface FieldBloom {
   strength: number;
 }
 
-export interface LightWake {
-  x: number;
-  y: number;
-  radius: number;
-  life: number; // 1 -> 0
-  role: 'primary' | 'secondary';
-}
-
 interface StageBounds {
   minX: number;
   minY: number;
@@ -70,16 +61,16 @@ const MOOD_COUNT = 5;
 
 const SUBSTEPS = 8;
 const SOLVER_PASSES = 14;
-// Buoyant, crisp medium weight: immediate under the hand, clean rebounds, graceful return
-const BLOCK_RESTITUTION = 0.5;
-const WALL_RESTITUTION = 0.52;
-const MAGNET_KX = 2.5;
-const MAGNET_KY = 3.0;
-const ESCAPE_SPEED = 420;
-const MAX_SPEED = 1600;
+// Nimble, joyful air-hockey / magnetic-tile physics: effortless throws, crisp banks, smooth magnetic return
+const BLOCK_RESTITUTION = 0.72;
+const WALL_RESTITUTION = 0.74;
+const MAGNET_KX = 2.8;
+const MAGNET_KY = 3.2;
+const ESCAPE_SPEED = 360;
+const MAX_SPEED = 2050;
 
-const EDGE_ALIGN_RANGE = 16;
-const EDGE_ALIGN_GAIN = 13;
+const EDGE_ALIGN_RANGE = 14;
+const EDGE_ALIGN_GAIN = 12;
 
 const WALL_LEFT = 1;
 const WALL_RIGHT = 2;
@@ -126,7 +117,6 @@ export class CleavePhysics {
   blocks: CleaveBlock[] = [];
   lightNodes: LivingLightNode[] = [];
   blooms: FieldBloom[] = [];
-  wakes: LightWake[] = [];
   palette: CleavePalette;
   modified = false;
   elapsed = 0;
@@ -136,15 +126,11 @@ export class CleavePhysics {
   moodBlend = 1;
   totalWallWaves = 0;
 
-  /** Smoothed center-of-mass and span of all slabs */
+  /** Smoothly tracked center-of-mass of all blocks so the living gradient follows gracefully */
   packCenterX = 640;
   packCenterY = 400;
-  packMinX = 200;
-  packMaxX = 1080;
-  packMinY = 120;
-  packMaxY = 700;
 
-  /** Cursor proximity sensing so the living light subtly leans toward your hand */
+  /** Gentle cursor warmth so the shared light leans organically toward your hand */
   hoverX = 640;
   hoverY = 400;
   hoverActive = false;
@@ -153,7 +139,6 @@ export class CleavePhysics {
   private nextId = 1;
   private seedIndex = 0;
   private settleTimer = 0;
-  private wakeEmitCooldown = 0;
   private supportBuf = new Uint8Array(64);
 
   constructor(width: number, height: number, topInset: number, reducedMotion: boolean) {
@@ -198,10 +183,6 @@ export class CleavePhysics {
     block.heldTargetY = targetY;
     block.vx = vx;
     block.vy = vy;
-    if (!this.reducedMotion) {
-      this.stirLightField(block.x, block.y, vx, vy, block.w * block.h);
-      this.emitWake(block.x, block.y, Math.hypot(vx, vy), Math.min(block.w, block.h));
-    }
   }
 
   releaseBlock(block: CleaveBlock, vx: number, vy: number): void {
@@ -243,7 +224,7 @@ export class CleavePhysics {
       node.y += dy;
     }
     this.solveCollisions(SOLVER_PASSES, false);
-    this.syncPackEnvelope(1);
+    this.syncPackCenter(1);
     this.wake(0.9);
   }
 
@@ -253,7 +234,6 @@ export class CleavePhysics {
     }
     this.refreshPalette();
     this.blooms = [];
-    this.wakes = [];
     this.prevMoodIndex = this.moodIndex;
     this.moodIndex = this.seedIndex % MOOD_COUNT;
     this.moodBlend = this.reducedMotion ? 1 : 0;
@@ -284,7 +264,7 @@ export class CleavePhysics {
     if (!this.reducedMotion) {
       return true;
     }
-    if (this.blooms.length > 0 || this.wakes.length > 0 || this.moodBlend < 0.999) {
+    if (this.blooms.length > 0 || this.moodBlend < 0.999) {
       return true;
     }
     return this.hasBlockMotion();
@@ -293,11 +273,10 @@ export class CleavePhysics {
   private initLightField(rng: () => number): void {
     const cx = this.packCenterX;
     const cy = this.packCenterY;
-    const spanX = Math.max(200, this.packMaxX - this.packMinX);
-    const spanY = Math.max(180, this.packMaxY - this.packMinY);
+    const spanX = this.width * 0.56;
+    const spanY = (this.height - this.topInset) * 0.56;
 
-    // 4 pure, non-muddy harmonic light nodes sharing one curated mood:
-    // radiant primary core at center, secondary warmth below/side, and crisp alabaster flanks
+    // 3 serene, silky luminous orbs (primary core, secondary warmth, soft alabaster glow)
     const specs: Array<{
       ax: number;
       ay: number;
@@ -306,10 +285,9 @@ export class CleavePhysics {
       role: 'primary' | 'secondary' | 'veil';
       speed: number;
     }> = [
-      { ax: 0.0, ay: 0.08, r: 0.56, alpha: 0.95, role: 'primary', speed: 0.42 },
-      { ax: 0.24, ay: 0.22, r: 0.48, alpha: 0.78, role: 'secondary', speed: 0.35 },
-      { ax: -0.36, ay: 0.28, r: 0.44, alpha: 0.62, role: 'veil', speed: 0.3 },
-      { ax: 0.38, ay: 0.26, r: 0.42, alpha: 0.58, role: 'veil', speed: 0.33 },
+      { ax: -0.02, ay: 0.08, r: 0.58, alpha: 0.92, role: 'primary', speed: 0.32 },
+      { ax: 0.24, ay: 0.2, r: 0.52, alpha: 0.72, role: 'secondary', speed: 0.25 },
+      { ax: -0.24, ay: 0.28, r: 0.48, alpha: 0.52, role: 'veil', speed: 0.22 },
     ];
 
     this.lightNodes = specs.map((s) => ({
@@ -333,12 +311,13 @@ export class CleavePhysics {
     this.nextId = 1;
     this.modified = false;
     this.blooms = [];
-    this.wakes = [];
 
     const availH = Math.max(180, this.height - this.topInset - 28);
     const isNarrow = this.width < 620;
-    const clusterW = Math.round(this.width * (isNarrow ? 0.84 : 0.72));
-    const clusterH = Math.round(availH * (isNarrow ? 0.76 : 0.75));
+    // Give generous open darkroom space around the cluster so every block can be whipped,
+    // woven around neighbors, and banked off all four walls effortlessly
+    const clusterW = Math.round(this.width * (isNarrow ? 0.74 : 0.54));
+    const clusterH = Math.round(availH * (isNarrow ? 0.62 : 0.58));
     const cx = this.width * 0.5;
     const cy = this.topInset + (this.height - this.topInset) * 0.5;
 
@@ -357,17 +336,13 @@ export class CleavePhysics {
     while (queue.length > 0) {
       const r = queue.shift()!;
       step++;
-      const keepHero = r.depth === 1 && step === 2;
-      const keepMid = r.depth === 2 && step === 4;
-      const keepSlab = r.depth === 3 && step === 10;
-      const minSplitDim = isNarrow ? 30 : 42;
+      // Subdivide down cleanly to 10..12 agile, well-proportioned blocks (no giant immovable wall)
+      const keepAnchor = r.depth === 2 && step === 4;
+      const minSplitDim = isNarrow ? 44 : 76;
 
-      // Produce 8..10 rhythmic interlocking slabs with bold scale contrast
       const shouldSplit =
-        !keepHero &&
-        !keepMid &&
-        !keepSlab &&
-        (r.depth < 4 || (r.depth < 5 && step % 2 === 1)) &&
+        !keepAnchor &&
+        (r.depth < 3 || (r.depth < 4 && step % 2 === 1)) &&
         Math.max(r.w, r.h) > minSplitDim;
 
       if (!shouldSplit) {
@@ -376,8 +351,8 @@ export class CleavePhysics {
       }
 
       const splitVertical =
-        r.w > r.h * 1.12 ? true : r.h > r.w * 1.12 ? false : rng() < 0.52;
-      const ratio = 0.28 + rng() * 0.44;
+        r.w > r.h * 1.1 ? true : r.h > r.w * 1.1 ? false : rng() < 0.52;
+      const ratio = 0.34 + rng() * 0.32;
       const g = this.gap;
 
       if (splitVertical) {
@@ -399,11 +374,11 @@ export class CleavePhysics {
         id: this.nextId++,
         x: r.x,
         y: r.y,
-        w: Math.max(24, Math.round(r.w)),
-        h: Math.max(24, Math.round(r.h)),
+        w: Math.max(30, Math.round(r.w)),
+        h: Math.max(30, Math.round(r.h)),
         vx: 0,
         vy: 0,
-        pop: this.reducedMotion ? 1 : 0.97,
+        pop: this.reducedMotion ? 1 : 0.96,
         popVel: 0,
         heldByPointer: null,
         heldTargetX: r.x,
@@ -413,7 +388,7 @@ export class CleavePhysics {
     }
 
     this.solveCollisions(SOLVER_PASSES, false);
-    this.syncPackEnvelope(1);
+    this.syncPackCenter(1);
     this.initLightField(rng);
     this.wake(this.reducedMotion ? 0.05 : 0.6);
   }
@@ -431,51 +406,16 @@ export class CleavePhysics {
     return null;
   }
 
-  private emitWake(x: number, y: number, speed: number, minDim: number): void {
-    if (speed < 140 || this.wakeEmitCooldown > 0) return;
-    this.wakeEmitCooldown = 0.036;
-    this.wakes.push({
-      x,
-      y,
-      radius: Math.max(70, Math.min(220, minDim * 0.9 + speed * 0.06)),
-      life: Math.min(1, 0.45 + speed / 1200),
-      role: this.wakes.length % 2 === 0 ? 'primary' : 'secondary',
-    });
-    if (this.wakes.length > 14) {
-      this.wakes.shift();
-    }
-  }
-
-  private stirLightField(x: number, y: number, vx: number, vy: number, area: number): void {
-    const speed = Math.hypot(vx, vy);
-    if (speed < 12) return;
-    const massFactor = Math.max(0.55, Math.min(1.8, Math.sqrt(area) / 160));
-    const reach = Math.max(240, Math.min(this.width, this.height) * 0.68);
-
-    for (const node of this.lightNodes) {
-      const dx = node.x - x;
-      const dy = node.y - y;
-      const dist = Math.hypot(dx, dy);
-      if (dist < reach) {
-        const falloff = 1 - dist / reach;
-        const influence = falloff * falloff * massFactor;
-        node.vx += (vx * 0.22 - (dy / Math.max(24, dist)) * speed * 0.045) * influence * 0.16;
-        node.vy += (vy * 0.22 + (dx / Math.max(24, dist)) * speed * 0.045) * influence * 0.16;
-      }
-    }
-  }
-
   /**
-   * Striking any stage wall launches a pure chromatic tide from the impact point
-   * and smoothly shifts the entire living light field into the next curated mood.
+   * Banking any block off a stage wall smoothly shifts the entire shared light field
+   * into the next curated mood and draws a silky chromatic tide from the struck wall.
    */
   private triggerWallWave(block: CleaveBlock, hitX: number, hitY: number, impact: number, wallId: number): void {
-    if (impact < 55 || block.wallCooldown > 0) return;
+    if (impact < 65 || block.wallCooldown > 0) return;
 
-    block.wallCooldown = 0.22;
+    block.wallCooldown = 0.25;
     this.totalWallWaves++;
 
-    // Advance cleanly to a fresh curated mood (each wall encourages a distinct shift)
     let nextMood = (this.moodIndex + 1 + (wallId % 2)) % MOOD_COUNT;
     if (nextMood === this.moodIndex) {
       nextMood = (this.moodIndex + 1) % MOOD_COUNT;
@@ -484,14 +424,14 @@ export class CleavePhysics {
     this.moodIndex = nextMood;
     this.moodBlend = this.reducedMotion ? 1 : 0;
 
-    // Surge the primary and secondary light cores toward the struck wall
+    // Gently draw the living cores toward the struck wall so the light washes smoothly across the room
     for (const node of this.lightNodes) {
       const dx = hitX - node.x;
       const dy = hitY - node.y;
       const d = Math.max(1, Math.hypot(dx, dy));
-      const surge = Math.min(520, (160 + impact * 0.45) * (node.role === 'primary' ? 1.15 : 0.75));
-      node.vx += (dx / d) * surge;
-      node.vy += (dy / d) * surge;
+      const pull = Math.min(240, 90 + impact * 0.16);
+      node.vx += (dx / d) * pull;
+      node.vy += (dy / d) * pull;
     }
 
     if (!this.reducedMotion) {
@@ -499,70 +439,52 @@ export class CleavePhysics {
       this.blooms.push({
         x: hitX,
         y: hitY,
-        radius: 50,
-        maxRadius: Math.min(diag * 0.88, 320 + impact * 0.55),
+        radius: 60,
+        maxRadius: Math.min(diag * 0.92, 380 + impact * 0.4),
         progress: 0,
         moodIndex: nextMood,
-        strength: Math.min(1, 0.6 + impact / 750),
+        strength: Math.min(0.85, 0.45 + impact / 950),
       });
-      if (this.blooms.length > 6) {
-        this.blooms.splice(0, this.blooms.length - 6);
+      if (this.blooms.length > 4) {
+        this.blooms.splice(0, this.blooms.length - 4);
       }
     }
   }
 
-  private syncPackEnvelope(lerp: number): void {
+  private syncPackCenter(lerp: number): void {
     if (this.blocks.length === 0) return;
     let sumArea = 0;
     let sumX = 0;
     let sumY = 0;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-
     for (const b of this.blocks) {
       const a = b.w * b.h;
       sumArea += a;
       sumX += b.x * a;
       sumY += b.y * a;
-      minX = Math.min(minX, b.x - b.w * 0.5);
-      maxX = Math.max(maxX, b.x + b.w * 0.5);
-      minY = Math.min(minY, b.y - b.h * 0.5);
-      maxY = Math.max(maxY, b.y + b.h * 0.5);
     }
-
     const tx = sumX / Math.max(1, sumArea);
     const ty = sumY / Math.max(1, sumArea);
     this.packCenterX += (tx - this.packCenterX) * lerp;
     this.packCenterY += (ty - this.packCenterY) * lerp;
-    this.packMinX += (minX - this.packMinX) * lerp;
-    this.packMaxX += (maxX - this.packMaxX) * lerp;
-    this.packMinY += (minY - this.packMinY) * lerp;
-    this.packMaxY += (maxY - this.packMaxY) * lerp;
   }
 
   plow(px: number, py: number, vx: number, vy: number): void {
     this.modified = true;
-    const handRadius = Math.min(this.width, this.height) * 0.08 + 22;
+    const handRadius = Math.min(this.width, this.height) * 0.1 + 28;
     for (const b of this.blocks) {
       if (b.heldByPointer !== null) continue;
       const dx = b.x - px;
       const dy = b.y - py;
       const d = Math.hypot(dx, dy);
-      const reach = Math.hypot(b.w, b.h) * 0.44 + handRadius;
+      const reach = Math.hypot(b.w, b.h) * 0.46 + handRadius;
       if (d < reach && d > 0.1) {
         const falloff = (reach - d) / reach;
-        const invMass = Math.min(2.0, 2600 / Math.max(800, b.w * b.h));
-        b.vx += ((dx / d) * falloff * 145 + vx * 0.28 * falloff) * invMass;
-        b.vy += ((dy / d) * falloff * 145 + vy * 0.28 * falloff) * invMass;
+        const invMass = Math.min(2.2, 5200 / Math.max(1800, b.w * b.h));
+        b.vx += ((dx / d) * falloff * 180 + vx * 0.36 * falloff) * invMass;
+        b.vy += ((dy / d) * falloff * 180 + vy * 0.36 * falloff) * invMass;
       }
     }
-    if (!this.reducedMotion) {
-      this.stirLightField(px, py, vx * 1.3, vy * 1.3, 45000);
-      this.emitWake(px, py, Math.hypot(vx, vy), 110);
-    }
-    this.wake(1.8);
+    this.wake(2.0);
   }
 
   private applyEdgeAlignment(subDt: number, pullEnvelope: number): void {
@@ -575,8 +497,8 @@ export class CleavePhysics {
       if (A.heldByPointer !== null) continue;
 
       const speed = Math.hypot(A.vx, A.vy);
-      if (speed > 105) continue;
-      const slowFactor = 1 / (1 + speed / 34);
+      if (speed > 95) continue;
+      const slowFactor = 1 / (1 + speed / 30);
 
       const mA = A.w * A.h;
       const aLeft = A.x - A.w * 0.5;
@@ -597,7 +519,7 @@ export class CleavePhysics {
         const B = this.blocks[j];
         const edgeDx = Math.max(0, Math.abs(B.x - A.x) - (A.w + B.w) * 0.5);
         const edgeDy = Math.max(0, Math.abs(B.y - A.y) - (A.h + B.h) * 0.5);
-        if (edgeDx > 44 || edgeDy > 44) continue;
+        if (edgeDx > 40 || edgeDy > 40) continue;
 
         const mB = B.w * B.h;
         const anchorWeight = mB / (mA + mB);
@@ -607,7 +529,7 @@ export class CleavePhysics {
         const bTop = B.y - B.h * 0.5;
         const bBottom = B.y + B.h * 0.5;
 
-        if (edgeDy < 20 && edgeDx < 18) {
+        if (edgeDy < 18 && edgeDx < 16) {
           const candsX = [
             bLeft - aLeft,
             bRight - aRight,
@@ -628,7 +550,7 @@ export class CleavePhysics {
           }
         }
 
-        if (edgeDx < 20 && edgeDy < 18) {
+        if (edgeDx < 18 && edgeDy < 16) {
           const candsY = [
             bTop - aTop,
             bBottom - aBottom,
@@ -822,16 +744,9 @@ export class CleavePhysics {
             if (applyVelocity) {
               const relVx = (B.vx - A.vx) * signX;
               if (relVx < 0) {
-                const impactSpeed = -relVx;
                 const imp = (1 + BLOCK_RESTITUTION) * relVx;
                 if (!heldA && !pinAX) A.vx += signX * imp * wA;
                 if (!heldB && !pinBX) B.vx -= signX * imp * wB;
-                if (p === 0 && !this.reducedMotion && impactSpeed > 180) {
-                  const seamX = (A.x + B.x) * 0.5;
-                  const seamY = (A.y + B.y) * 0.5;
-                  this.stirLightField(seamX, seamY, (A.vx + B.vx) * 0.5, (A.vy + B.vy) * 0.5, Math.max(mA, mB));
-                  this.emitWake(seamX, seamY, impactSpeed, 120);
-                }
               }
             }
           } else {
@@ -885,16 +800,9 @@ export class CleavePhysics {
             if (applyVelocity) {
               const relVy = (B.vy - A.vy) * signY;
               if (relVy < 0) {
-                const impactSpeed = -relVy;
                 const imp = (1 + BLOCK_RESTITUTION) * relVy;
                 if (!heldA && !pinAY) A.vy += signY * imp * wA;
                 if (!heldB && !pinBY) B.vy -= signY * imp * wB;
-                if (p === 0 && !this.reducedMotion && impactSpeed > 180) {
-                  const seamX = (A.x + B.x) * 0.5;
-                  const seamY = (A.y + B.y) * 0.5;
-                  this.stirLightField(seamX, seamY, (A.vx + B.vx) * 0.5, (A.vy + B.vy) * 0.5, Math.max(mA, mB));
-                  this.emitWake(seamX, seamY, impactSpeed, 120);
-                }
               }
             }
           }
@@ -904,55 +812,48 @@ export class CleavePhysics {
   }
 
   private stepLightField(dt: number): void {
-    const spanX = Math.max(220, this.packMaxX - this.packMinX);
-    const spanY = Math.max(200, this.packMaxY - this.packMinY);
+    const spanX = this.width * 0.56;
+    const spanY = (this.height - this.topInset) * 0.56;
     const { minX, minY, maxX, maxY } = this.getStageBounds();
 
     if (this.moodBlend < 1) {
-      this.moodBlend = Math.min(1, this.moodBlend + dt * 1.1);
+      this.moodBlend = Math.min(1, this.moodBlend + dt * 0.95);
     }
 
     const hoverTarget = this.hoverActive && !this.reducedMotion ? 1 : 0;
-    this.hoverEnergy += (hoverTarget - this.hoverEnergy) * (1 - Math.exp(-5.5 * dt));
+    this.hoverEnergy += (hoverTarget - this.hoverEnergy) * (1 - Math.exp(-4.5 * dt));
 
-    if (this.wakeEmitCooldown > 0) {
-      this.wakeEmitCooldown = Math.max(0, this.wakeEmitCooldown - dt);
-    }
-
-    // Decay luminous wakes left by moving blocks
-    for (let i = this.wakes.length - 1; i >= 0; i--) {
-      this.wakes[i].life -= dt * 0.95;
-      this.wakes[i].radius += dt * 42;
-      if (this.wakes[i].life <= 0) {
-        this.wakes.splice(i, 1);
-      }
-    }
-
-    // Advance wall tide blooms
+    // Advance wall tide blooms smoothly
     for (let i = this.blooms.length - 1; i >= 0; i--) {
       const bloom = this.blooms[i];
-      bloom.progress += dt * 0.92;
+      bloom.progress += dt * 0.78;
       if (bloom.progress >= 1) {
         this.blooms.splice(i, 1);
       } else {
         const ease = 1 - Math.pow(1 - bloom.progress, 3);
-        bloom.radius = 50 + ease * (bloom.maxRadius - 50);
+        bloom.radius = 60 + ease * (bloom.maxRadius - 60);
       }
     }
 
-    // Moving slabs wake and stir the shared field continuously
-    if (!this.reducedMotion) {
-      for (const b of this.blocks) {
-        const speed = Math.hypot(b.vx, b.vy);
-        if (speed > 30) {
-          this.stirLightField(b.x, b.y, b.vx * 0.35, b.vy * 0.35, b.w * b.h);
-          if (speed > 280) {
-            this.emitWake(b.x, b.y, speed, Math.min(b.w, b.h));
-          }
-        }
+    // Compute smooth kinetic focus point (weighted toward held or fast-moving blocks)
+    let energySum = 0;
+    let energyX = 0;
+    let energyY = 0;
+    for (const b of this.blocks) {
+      const speed = Math.hypot(b.vx, b.vy);
+      const w = b.heldByPointer !== null ? 3.5 : Math.min(2.2, speed / 340);
+      if (w > 0.08) {
+        energySum += w;
+        energyX += b.x * w;
+        energyY += b.y * w;
       }
     }
+    const hasKinetic = energySum > 0.1;
+    const kineticX = hasKinetic ? energyX / energySum : this.packCenterX;
+    const kineticY = hasKinetic ? energyY / energySum : this.packCenterY;
+    const kineticWeight = Math.min(0.45, energySum * 0.14);
 
+    // Critically-damped silky motion for each shared light node (never choppy or jittery)
     for (const node of this.lightNodes) {
       if (this.reducedMotion) {
         node.x = this.packCenterX + node.anchorX * spanX;
@@ -962,27 +863,31 @@ export class CleavePhysics {
         continue;
       }
 
-      const orbitX = Math.sin(this.elapsed * node.speed + node.phase) * spanX * 0.16;
-      const orbitY = Math.cos(this.elapsed * node.speed * 0.85 + node.phase * 1.35) * spanY * 0.14;
+      const orbitX = Math.sin(this.elapsed * node.speed + node.phase) * spanX * 0.14;
+      const orbitY = Math.cos(this.elapsed * node.speed * 0.85 + node.phase * 1.35) * spanY * 0.12;
       let targetX = this.packCenterX + node.anchorX * spanX + orbitX;
       let targetY = this.packCenterY + node.anchorY * spanY + orbitY;
 
-      // Subtle living attraction toward the hand/cursor when hovering over the slabs
-      if (this.hoverEnergy > 0.01 && node.role !== 'veil') {
-        const attract = node.role === 'primary' ? 0.34 : 0.22;
+      if (hasKinetic) {
+        const pull = node.role === 'primary' ? kineticWeight : kineticWeight * 0.6;
+        targetX += (kineticX - targetX) * pull;
+        targetY += (kineticY - targetY) * pull;
+      } else if (this.hoverEnergy > 0.01 && node.role !== 'veil') {
+        const attract = node.role === 'primary' ? 0.28 : 0.18;
         targetX += (this.hoverX - targetX) * attract * this.hoverEnergy;
         targetY += (this.hoverY - targetY) * attract * this.hoverEnergy;
       }
 
-      node.vx += (targetX - node.x) * 3.2 * dt;
-      node.vy += (targetY - node.y) * 3.2 * dt;
+      // Overdamped spring (stiffness 4.5, damping 4.4) = buttery fluid glide, zero overshoot wobble
+      node.vx += (targetX - node.x) * 4.5 * dt;
+      node.vy += (targetY - node.y) * 4.5 * dt;
 
-      const damp = Math.exp(-2.8 * dt);
+      const damp = Math.exp(-4.4 * dt);
       node.vx *= damp;
       node.vy *= damp;
 
-      node.x = Math.max(minX - 60, Math.min(maxX + 60, node.x + node.vx * dt));
-      node.y = Math.max(minY - 60, Math.min(maxY + 60, node.y + node.vy * dt));
+      node.x = Math.max(minX - 80, Math.min(maxX + 80, node.x + node.vx * dt));
+      node.y = Math.max(minY - 80, Math.min(maxY + 80, node.y + node.vy * dt));
     }
   }
 
@@ -992,7 +897,7 @@ export class CleavePhysics {
 
     const anyHeld = this.blocks.some((b) => b.heldByPointer !== null);
     if (anyHeld) {
-      this.settleTimer = 2.0;
+      this.settleTimer = 2.2;
     } else {
       this.settleTimer = Math.max(0, this.settleTimer - dt);
     }
@@ -1023,7 +928,6 @@ export class CleavePhysics {
 
         for (const b of this.blocks) {
           if (b.heldByPointer !== null) {
-            // Crisp 1:1 responsive hand tracking across 8 substeps (zero mushy lag)
             const halfW = b.w * 0.5;
             const halfH = b.h * 0.5;
             const nextX = b.x + (b.heldTargetX - b.x) * heldFrac;
@@ -1038,9 +942,9 @@ export class CleavePhysics {
           b.vx += (cx - b.x) * MAGNET_KX * pullScale * pullEnvelope * subDt;
           b.vy += (cy - b.y) * MAGNET_KY * pullScale * pullEnvelope * subDt;
 
-          // Balanced medium-weight glide: lively when thrown, smooth calm settle
+          // Sleek low-friction air-hockey glide in flight (1.75), clean calm settle below 85 px/s (4.0)
           const fastBlend = Math.min(1, speed / 95);
-          const dampRate = 4.2 - fastBlend * 1.5;
+          const dampRate = 4.0 - fastBlend * 2.25;
           const damp = Math.exp(-dampRate * subDt);
           b.vx *= damp;
           b.vy *= damp;
@@ -1073,7 +977,7 @@ export class CleavePhysics {
       }
     }
 
-    this.syncPackEnvelope(1 - Math.exp(-6.5 * dt));
+    this.syncPackCenter(1 - Math.exp(-3.5 * dt));
     this.stepLightField(dt);
   }
 }
