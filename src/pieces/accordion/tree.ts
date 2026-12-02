@@ -5,8 +5,13 @@ export interface Rect {
   h: number;
 }
 
+export interface AccordionToneGradient {
+  a: string;
+  b: string;
+}
+
 export interface AccordionWorld {
-  tones: string[];
+  tones: AccordionToneGradient[];
 }
 
 export interface AccordionPalette {
@@ -68,17 +73,14 @@ export function readAccordionPalette(): AccordionPalette {
   const token = (name: string) => s.getPropertyValue(name).trim();
   const worlds: AccordionWorld[] = [];
   for (let i = 0; i < ACCORDION_WORLD_COUNT; i++) {
-    worlds.push({
-      tones: [
-        token(`--acc-w${i}-n0`),
-        token(`--acc-w${i}-n1`),
-        token(`--acc-w${i}-p0`),
-        token(`--acc-w${i}-p1`),
-        token(`--acc-w${i}-p2`),
-        token(`--acc-w${i}-p3`),
-        token(`--acc-w${i}-n2`),
-      ],
-    });
+    const tones: AccordionToneGradient[] = [];
+    for (let t = 0; t < 7; t++) {
+      tones.push({
+        a: token(`--acc-w${i}-t${t}-a`),
+        b: token(`--acc-w${i}-t${t}-b`),
+      });
+    }
+    worlds.push({ tones });
   }
   return {
     ground: token('--accordion-ground'),

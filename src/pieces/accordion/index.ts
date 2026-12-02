@@ -148,7 +148,7 @@ export const accordionPiece: PieceDefinition = {
     let groundRgb = parseCssColor(wall.palette.ground);
     let rimRgb = parseCssColor(wall.palette.rim);
     let seamRgb = parseCssColor(wall.palette.seam);
-    let parsedWorlds: RgbColor[][] = [];
+    let parsedWorlds: Array<Array<{ a: RgbColor; b: RgbColor }>> = [];
     let grainPattern: CanvasPattern | null = null;
 
     function syncPaletteRgb(): void {
@@ -156,7 +156,9 @@ export const accordionPiece: PieceDefinition = {
       groundRgb = parseCssColor(wall.palette.ground);
       rimRgb = parseCssColor(wall.palette.rim);
       seamRgb = parseCssColor(wall.palette.seam);
-      parsedWorlds = wall.palette.worlds.map((w) => w.tones.map(parseCssColor));
+      parsedWorlds = wall.palette.worlds.map((w) =>
+        w.tones.map((pair) => ({ a: parseCssColor(pair.a), b: parseCssColor(pair.b) })),
+      );
       if (ctx) {
         grainPattern = buildGrainPattern(ctx, rimRgb, groundRgb);
       }
@@ -213,6 +215,8 @@ export const accordionPiece: PieceDefinition = {
       const prevTones = parsedWorlds[wall.prevWorldIndex % parsedWorlds.length];
       const nextTones = parsedWorlds[wall.worldIndex % parsedWorlds.length];
       const blend = easeInOutQuad(wall.worldBlend);
+      const invW = 1 / Math.max(1, wall.width);
+      const invH = 1 / Math.max(1, wall.height);
 
       for (const leaf of wall.leaves) {
         const b = leaf.bounds;
@@ -224,41 +228,60 @@ export const accordionPiece: PieceDefinition = {
         const r = Math.min(4, Math.min(w, h) * 0.14);
 
         const idx = leaf.toneIndex % nextTones.length;
-        const base = mixRgb(prevTones[idx], nextTones[idx], blend);
+        const stopA = mixRgb(prevTones[idx].a, nextTones[idx].a, blend);
+        const stopB = mixRgb(prevTones[idx].b, nextTones[idx].b, blend);
+        const mid = mixRgb(stopA, stopB, 0.5);
 
-        // Aspect-responsive directional daylight sheen across each matte architectural panel
-        const aspectTilt = Math.max(-0.35, Math.min(0.35, (w - h) / Math.max(1, w + h)));
-        const gx0 = x + w * (0.14 - aspectTilt * 0.12);
-        const gy0 = y + h * (0.08 + aspectTilt * 0.12);
-        const gx1 = x + w * (0.86 + aspectTilt * 0.12);
-        const gy1 = y + h * (0.94 - aspectTilt * 0.12);
+        // Stretch-responsive luminous angle: wide panels sweep horizontally, tall panels sweep vertically
+        const aspect = (w - h) / Math.max(1, w + h);
+        const nx = (x + w * 0.5) * invW - 0.5;
+        const ny = (y + h * 0.5) * invH - 0.5;
+        const angle = -0.68 + aspect * 0.52 + (nx - ny) * 0.28 + (leaf.id % 3 - 1) * 0.14;
+        const cosA = Math.cos(angle);
+        const sinA = Math.sin(angle);
+        const halfDiag = Math.hypot(w, h) * 0.54;
+        const cx = x + w * 0.5;
+        const cy = y + h * 0.5;
 
-        const lum = (base.r * 0.299 + base.g * 0.587 + base.b * 0.114) / 255;
-        const hiShift = (lum > 0.72 ? 8 : 14) + leaf.glow * 12;
-        const loShift = lum < 0.16 ? -7 : -14;
-
-        const grad = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
-        grad.addColorStop(0, shadeRgb(base, hiShift));
-        grad.addColorStop(0.52, shadeRgb(base, leaf.glow * 6));
-        grad.addColorStop(1, shadeRgb(base, loShift));
+        const grad = ctx.createLinearGradient(
+          cx - cosA * halfDiag,
+          cy - sinA * halfDiag,
+          cx + cosA * halfDiag,
+          cy + sinA * halfDiag,
+        );
+        const glowLift = leaf.glow * 16;
+        grad.addColorStop(0, shadeRgb(stopA, glowLift * 0.4));
+        grad.addColorStop(0.54, shadeRgb(mid, 6 + glowLift * 0.7));
+        grad.addColorStop(1, shadeRgb(stopB, 8 + glowLift));
 
         ctx.save();
         ctx.beginPath();
         ctx.roundRect(x, y, w, h, r);
         ctx.fillStyle = grad;
         ctx.fill();
+        ctx.clip();
+
+        // Soft internal skylight bloom anchored to the luminous corner — breathes as panels stretch
+        const bloomX = cx + cosA * w * 0.28;
+        const bloomY = cy + sinA * h * 0.28;
+        const bloomR = Math.max(w, h) * (0.78 + leaf.glow * 0.18);
+        const radial = ctx.createRadialGradient(bloomX, bloomY, 0, bloomX, bloomY, Math.max(8, bloomR));
+        radial.addColorStop(0, rgbaOf(stopB, 0.24 + leaf.glow * 0.18));
+        radial.addColorStop(1, rgbaOf(stopB, 0));
+        ctx.fillStyle = radial;
+        ctx.fillRect(x, y, w, h);
 
         if (grainPattern) {
-          ctx.clip();
           ctx.fillStyle = grainPattern;
           ctx.fillRect(x, y, w, h);
         }
         ctx.restore();
 
         // Crisp architectural edge rim (luminous bevel in dark mode, fine ink hairline in light mode)
+        const lum = (mid.r * 0.299 + mid.g * 0.587 + mid.b * 0.114) / 255;
         const rimAlpha = isLightMode
-          ? 0.08 + leaf.glow * 0.12
-          : (lum < 0.18 ? 0.13 : 0.16) + leaf.glow * 0.18;
+          ? 0.09 + leaf.glow * 0.12
+          : (lum < 0.2 ? 0.15 : 0.18) + leaf.glow * 0.18;
         ctx.save();
         ctx.strokeStyle = rgbaOf(rimRgb, rimAlpha);
         ctx.lineWidth = 1;
