@@ -23,9 +23,10 @@ interface RgbColor {
 }
 
 interface ParsedMood {
-  outer: RgbColor;
-  mid: RgbColor;
-  inner: RgbColor;
+  c0: RgbColor;
+  c1: RgbColor;
+  c2: RgbColor;
+  c3: RgbColor;
 }
 
 function parseCssColor(value: string): RgbColor {
@@ -55,7 +56,7 @@ function parseCssColor(value: string): RgbColor {
       b: Number(match[3]),
     };
   }
-  return { r: 255, g: 245, b: 251 };
+  return { r: 247, g: 248, b: 252 };
 }
 
 function mixRgbObj(a: RgbColor, b: RgbColor, t: number): RgbColor {
@@ -100,14 +101,14 @@ function buildGrainPattern(
     data[i] = Math.round(c.r);
     data[i + 1] = Math.round(c.g);
     data[i + 2] = Math.round(c.b);
-    data[i + 3] = Math.round(Math.abs(v - 0.5) * 14);
+    data[i + 3] = Math.round(Math.abs(v - 0.5) * 18);
   }
   tctx.putImageData(img, 0, 0);
   return ctx.createPattern(tile, 'repeat');
 }
 
-const FLUID_W = 136;
-const FLUID_H = 84;
+const FLUID_W = 140;
+const FLUID_H = 88;
 
 export const cleavePiece: PieceDefinition = {
   id: 'cleave',
@@ -155,22 +156,28 @@ export const cleavePiece: PieceDefinition = {
     const sound = new CleaveSound();
     sound.muted = prefersReducedMotion();
     physics.audioHooks = {
-      onBlockTap: (area, speed) => sound.playBlockTap(area, speed),
+      onGrab: (area, moodIdx) => sound.playGrab(area, moodIdx),
+      onBlockTap: (area, speed, moodIdx) => sound.playBlockTap(area, speed, moodIdx),
       onWallWave: (moodIdx, speed) => sound.playWallWave(moodIdx, speed),
     };
 
     let groundRgb = parseCssColor(physics.palette.ground);
     let rimRgb = parseCssColor(physics.palette.rim);
+    let shadowRgb = parseCssColor(physics.palette.shadow);
+    let isLightMode = document.documentElement.dataset.theme === 'light';
     let parsedMoods: ParsedMood[] = [];
     let grainPattern: CanvasPattern | null = null;
 
     function syncPaletteRgb(): void {
+      isLightMode = document.documentElement.dataset.theme === 'light';
       groundRgb = parseCssColor(physics.palette.ground);
       rimRgb = parseCssColor(physics.palette.rim);
+      shadowRgb = parseCssColor(physics.palette.shadow);
       parsedMoods = physics.palette.moods.map((m) => ({
-        outer: parseCssColor(m.outer),
-        mid: parseCssColor(m.mid),
-        inner: parseCssColor(m.inner),
+        c0: parseCssColor(m.c0),
+        c1: parseCssColor(m.c1),
+        c2: parseCssColor(m.c2),
+        c3: parseCssColor(m.c3),
       }));
       if (ctx) {
         grainPattern = buildGrainPattern(ctx, rimRgb, groundRgb);
@@ -192,9 +199,9 @@ export const cleavePiece: PieceDefinition = {
     }
 
     /**
-     * Real-time procedural Turrell Ganzfeld fluid colour field.
-     * Renders silky domain-warped liquid light directly into a 136x84 buffer (~0.35ms/frame)
-     * and upscales cleanly so all slabs reveal one unified, vibrant, zero-banding fluid world.
+     * Real-time 2-stage curl-warped 4-stop fluid colour field.
+     * Creates sweeping S-curves, oceanic ridges, and deep-to-luminous architectural light
+     * across 8 Cosmos-inspired worlds (~0.4ms/frame, zero banding, zero jitter).
      */
     function renderSharedFluidField(): void {
       if (!fieldCtx || parsedMoods.length === 0) return;
@@ -203,20 +210,21 @@ export const cleavePiece: PieceDefinition = {
       const nextMood = parsedMoods[physics.moodIndex % parsedMoods.length];
       const mt = easeInOutQuad(physics.moodBlend);
 
-      const outC = mixRgbObj(prevMood.outer, nextMood.outer, mt);
-      const midC = mixRgbObj(prevMood.mid, nextMood.mid, mt);
-      const inC = mixRgbObj(prevMood.inner, nextMood.inner, mt);
+      const c0 = mixRgbObj(prevMood.c0, nextMood.c0, mt);
+      const c1 = mixRgbObj(prevMood.c1, nextMood.c1, mt);
+      const c2 = mixRgbObj(prevMood.c2, nextMood.c2, mt);
+      const c3 = mixRgbObj(prevMood.c3, nextMood.c3, mt);
 
       const invW = 1 / Math.max(1, physics.width);
       const invH = 1 / Math.max(1, physics.height);
 
-      // Normalized primary & secondary living focus coordinates in [-1, 1]
+      // Normalized living focus coordinates in [-1, 1]
       const n0 = physics.lightNodes[0];
       const n1 = physics.lightNodes[1];
       const fx = n0 ? n0.x * invW * 2 - 1 : 0;
       const fy = n0 ? n0.y * invH * 2 - 1 : 0.08;
-      const sx2 = n1 ? n1.x * invW * 2 - 1 : 0.22;
-      const sy2 = n1 ? n1.y * invH * 2 - 1 : 0.2;
+      const sx2 = n1 ? n1.x * invW * 2 - 1 : 0.25;
+      const sy2 = n1 ? n1.y * invH * 2 - 1 : -0.15;
 
       // Active wall-hit liquid wave rings in normalized coordinates
       const blooms = physics.blooms;
@@ -231,45 +239,45 @@ export const cleavePiece: PieceDefinition = {
         bX.push(bl.x * invW * 2 - 1);
         bY.push(bl.y * invH * 2 - 1);
         bR.push((bl.radius / minStage) * 1.9);
-        bS.push(Math.pow(1 - bl.progress, 1.4) * bl.strength * 0.45);
+        bS.push(Math.pow(1 - bl.progress, 1.35) * bl.strength * 0.44);
       }
 
-      const t = physics.reducedMotion ? 0 : physics.elapsed * 0.78;
-      const warpAmp = physics.reducedMotion ? 0.04 : 0.17 + physics.fluidEnergy * 0.09;
+      const t = physics.reducedMotion ? 0 : physics.elapsed * 0.72;
+      const warpAmp = physics.reducedMotion ? 0.08 : 0.28 + physics.fluidEnergy * 0.12;
       const aspect = physics.width / Math.max(1, physics.height);
-      const scaleX = Math.min(1.45, Math.max(0.85, aspect * 0.85));
+      const scaleX = Math.min(1.4, Math.max(0.85, aspect * 0.82));
 
       let ptr = 0;
       for (let py = 0; py < FLUID_H; py++) {
         const ny = (py / (FLUID_H - 1)) * 2 - 1;
-        const sinNy = Math.sin(ny * 2.25 + t * 0.92);
-        const cosNy = Math.cos(ny * 1.75 - t * 0.62);
+        const sinNy1 = Math.sin(ny * 2.1 + t * 0.85);
+        const cosNy2 = Math.cos(ny * 1.6 - t * 0.55);
 
         for (let px = 0; px < FLUID_W; px++) {
           const nx = (px / (FLUID_W - 1)) * 2 - 1;
 
-          // Smooth liquid domain warp (two interwoven currents)
-          const wx = (sinNy * 0.62 + Math.cos((nx - ny) * 1.75 - t * 0.68) * 0.38) * warpAmp;
-          const wy = (Math.cos(nx * 2.05 - t * 0.8) * 0.62 + Math.sin((nx + ny) * 1.65 + t * 0.56) * 0.38) * warpAmp;
+          // Stage-1 liquid warp
+          const qx = nx * scaleX + (sinNy1 * 0.58 + Math.cos((nx - ny) * 1.7 - t * 0.6) * 0.42) * warpAmp;
+          const qy = ny + (Math.cos(nx * 1.95 - t * 0.72) * 0.58 + Math.sin((nx + ny) * 1.55 + t * 0.52) * 0.42) * warpAmp;
 
-          // Ganzfeld architectural aperture centered softly below middle
-          const dx = (nx + wx - fx) * scaleX * 1.06;
-          const dy = (ny + wy - (fy + 0.14)) * 1.08;
-          const dx2 = dx * dx;
-          const dy2 = dy * dy;
-          const euclid = Math.sqrt(dx2 + dy2);
-          const squircle = Math.pow(dx2 * dx2 + dy2 * dy2 + 1e-6, 0.25);
-          const chamberDist = euclid * 0.48 + squircle * 0.56;
-          let v = 1.06 - chamberDist * 0.94;
+          // Stage-2 folded curl S-current (creates sweeping IMG_1214 / IMG_1205 / IMG_1208 ribbons)
+          const wx = qx + Math.sin(qy * 2.4 - qx * 1.15 + t * 0.64) * 0.26;
+          const wy = qy + Math.cos(qx * 2.25 + qy * 1.1 - t * 0.58) * 0.26;
 
-          // Secondary fluid current lobe braiding organically with the main core
-          const d2x = (nx + wx * 0.75 - sx2) * scaleX;
-          const d2y = ny + wy * 0.75 - sy2;
-          const d2 = Math.sqrt(d2x * d2x + d2y * d2y);
-          const lobe2 = Math.max(0, 1 - d2 * 1.12) * 0.26;
+          // Diagonal folded harmonic S-ribbon anchored smoothly to living focus (fx, fy)
+          const relX = wx - fx * scaleX * 0.52;
+          const relY = wy - fy * 0.52;
+          const phase =
+            relX * 1.48 +
+            relY * 0.96 +
+            Math.sin(relX * 1.38 - relY * 1.18 + t * 0.44) * 0.52 +
+            cosNy2 * 0.14;
+          const sweep = 0.5 + 0.48 * Math.sin(phase - 0.16);
 
-          // Gentle liquid silk ripple across the field
-          const ripple = (Math.sin(dx * 2.5 - dy * 1.9 + t * 0.95) + cosNy * 0.35) * 0.065;
+          // Secondary warm/cool living current lobe around lightNodes[1]
+          const d2x = (nx - sx2) * scaleX;
+          const d2y = ny - sy2;
+          const lobe2 = (Math.exp(-(d2x * d2x + d2y * d2y) * 1.35) - 0.25) * 0.22;
 
           // Expanding fluid wave crests from wall impacts
           let wave = 0;
@@ -281,26 +289,35 @@ export const cleavePiece: PieceDefinition = {
             wave += Math.exp(-ring * ring) * bS[bi];
           }
 
-          let c = v + lobe2 + ripple + wave;
+          // Smooth triangle-fold at bounds so bright wall ripples shimmer instead of flat-clipping
+          let c = sweep + lobe2 + wave;
+          if (c < 0) c = -c * 0.65;
+          else if (c > 1) c = 1 - (c - 1) * 0.65;
           if (c < 0) c = 0;
           else if (c > 1) c = 1;
 
-          // Pure 3-stop smoothstep colour ramp (outer -> mid -> inner, zero gray mud)
+          // Rich 4-stop smoothstep colour ramp (c0 -> c1 -> c2 -> c3)
           let r: number;
           let g: number;
           let b: number;
-          if (c < 0.52) {
-            const k = c / 0.52;
+          if (c < 0.31) {
+            const k = c / 0.31;
             const s = k * k * (3 - 2 * k);
-            r = outC.r + (midC.r - outC.r) * s;
-            g = outC.g + (midC.g - outC.g) * s;
-            b = outC.b + (midC.b - outC.b) * s;
+            r = c0.r + (c1.r - c0.r) * s;
+            g = c0.g + (c1.g - c0.g) * s;
+            b = c0.b + (c1.b - c0.b) * s;
+          } else if (c < 0.65) {
+            const k = (c - 0.31) / 0.34;
+            const s = k * k * (3 - 2 * k);
+            r = c1.r + (c2.r - c1.r) * s;
+            g = c1.g + (c2.g - c1.g) * s;
+            b = c1.b + (c2.b - c1.b) * s;
           } else {
-            const k = (c - 0.52) / 0.48;
+            const k = (c - 0.65) / 0.35;
             const s = k * k * (3 - 2 * k);
-            r = midC.r + (inC.r - midC.r) * s;
-            g = midC.g + (inC.g - midC.g) * s;
-            b = midC.b + (inC.b - midC.b) * s;
+            r = c2.r + (c3.r - c2.r) * s;
+            g = c2.g + (c3.g - c2.g) * s;
+            b = c2.b + (c3.b - c2.b) * s;
           }
 
           fieldData[ptr++] = r;
@@ -339,12 +356,15 @@ export const cleavePiece: PieceDefinition = {
           const y = b.y - drawH * 0.5;
           const r = Math.min(3, Math.min(drawW, drawH) * 0.14);
 
-          if (isHeld) {
+          if (isHeld || isLightMode) {
             ctx.save();
-            ctx.shadowColor = rgbaOf(groundRgb, 0.78);
-            ctx.shadowBlur = 24;
+            ctx.shadowColor = rgbaOf(
+              shadowRgb,
+              isHeld ? (isLightMode ? 0.24 : 0.78) : 0.09,
+            );
+            ctx.shadowBlur = isHeld ? (isLightMode ? 22 : 24) : 10;
             ctx.shadowOffsetX = 0;
-            ctx.shadowOffsetY = 10;
+            ctx.shadowOffsetY = isHeld ? (isLightMode ? 8 : 10) : 3;
             ctx.fillStyle = rgbaOf(groundRgb, 0.96);
             ctx.beginPath();
             ctx.roundRect(x, y, drawW, drawH, r);
@@ -364,9 +384,12 @@ export const cleavePiece: PieceDefinition = {
           }
           ctx.restore();
 
-          // Subtle luminous glass rim catchlight
+          // Subtle luminous catchlight in dark mode, fine architectural hairline in light mode
           ctx.save();
-          ctx.strokeStyle = rgbaOf(rimRgb, isHeld ? 0.45 : 0.2);
+          ctx.strokeStyle = rgbaOf(
+            rimRgb,
+            isLightMode ? (isHeld ? 0.26 : 0.14) : isHeld ? 0.45 : 0.2,
+          );
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.roundRect(x + 0.5, y + 0.5, Math.max(1, drawW - 1), Math.max(1, drawH - 1), r);
@@ -680,6 +703,12 @@ export const cleavePiece: PieceDefinition = {
         draw();
         syncHandles();
         ensureRunning();
+      },
+
+      onThemeChange() {
+        physics.refreshPalette();
+        syncPaletteRgb();
+        draw();
       },
 
       destroy() {

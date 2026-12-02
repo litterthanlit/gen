@@ -456,6 +456,11 @@ export const accordionPiece: PieceDefinition = {
         syncHandles();
       },
 
+      onThemeChange() {
+        wall.refreshPalette();
+        draw();
+      },
+
       destroy() {
         window.cancelAnimationFrame(rafId);
         resizeObserver.disconnect();
