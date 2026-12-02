@@ -14,44 +14,44 @@ export interface CleaveBlock {
   h: number;
   vx: number;
   vy: number;
-  /** Elastic aspect deformation (>1 wider/shorter, <1 narrower/taller), area-preserving */
-  deform: number;
-  deformVel: number;
-  /** Scale pop on split or fuse */
+  /** Subtle weighted scale settle on load/reset */
   pop: number;
   popVel: number;
-  toneIndex: number;
-  prevToneIndex: number;
-  /** 0..1 smooth crossfade from prevToneIndex -> toneIndex on wall hit */
-  toneBlend: number;
-  /** Normalized internal luminous core offset (-0.65..0.65) moving inside the fluted glass */
-  lightX: number;
-  lightY: number;
-  lightVx: number;
-  lightVy: number;
-  lightPhase: number;
-  /** Edge glow pulse when striking a stage wall (0..1) */
-  wallPulse: number;
-  /** 0=none, 1=left, 2=right, 3=top, 4=bottom */
-  wallHitSide: 0 | 1 | 2 | 3 | 4;
-  wallShiftCooldown: number;
-  name: string;
   heldByPointer: number | null;
-  /** Target position while dragged so 8-substep solver prevents tunneling */
+  /** Target position while dragged; heavy slabs follow with tactile weighted inertia */
   heldTargetX: number;
   heldTargetY: number;
-  /** Brief grace timer after splitting so a single impact doesn't immediately micro-shred children */
-  splitCooldown: number;
+  /** Brief per-block cooldown so resting on a wall doesn't re-trigger light waves */
+  wallCooldown: number;
 }
 
-export interface FusePreview {
-  heldId: number;
-  partnerId: number;
-  /** 0..1 eased pull progress during the press-and-hold beat */
-  progress: number;
-  /** Direction vector from partner toward held block */
-  dirX: number;
-  dirY: number;
+export interface LivingLightNode {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  /** Relative orbit anchor around the composition center (-1..1) */
+  anchorX: number;
+  anchorY: number;
+  /** Radius scale relative to min(width, height) */
+  radiusScale: number;
+  /** Intensity 0..1 */
+  alpha: number;
+  phase: number;
+  speed: number;
+  toneIndex: number;
+  prevToneIndex: number;
+  toneBlend: number;
+}
+
+export interface FieldBloom {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  progress: number; // 0..1
+  toneIndex: number;
+  strength: number;
 }
 
 interface StageBounds {
@@ -61,32 +61,20 @@ interface StageBounds {
   maxY: number;
 }
 
-interface PendingImpactCleave {
-  block: CleaveBlock;
-  hitX: number;
-  hitY: number;
-  preferVert: boolean;
-  carryVx: number;
-  carryVy: number;
-}
-
-const TONE_NAMES = ['terracotta', 'ice', 'amber', 'cobalt', 'jade', 'rose'] as const;
+const TONE_COUNT = 6;
 
 const SUBSTEPS = 8;
 const SOLVER_PASSES = 14;
-const BLOCK_RESTITUTION = 0.64;
-const WALL_RESTITUTION = 0.62;
-const MAGNET_KX = 3.2;
-const MAGNET_KY = 3.8;
-const ESCAPE_SPEED = 420;
-const MAX_SPEED = 2100;
-
-const IMPACT_CLEAVE_SPEED = 580;
-const MAX_IMPACT_CLEAVES_PER_STEP = 2;
-const IMPACT_CLEAVE_BLOCK_CAP = 42;
+// Heavy architectural stone / thick cast-glass feel: deliberate weight, low bounce, stately glide
+const BLOCK_RESTITUTION = 0.34;
+const WALL_RESTITUTION = 0.36;
+const MAGNET_KX = 1.65;
+const MAGNET_KY = 2.0;
+const ESCAPE_SPEED = 320;
+const MAX_SPEED = 1280;
 
 const EDGE_ALIGN_RANGE = 16;
-const EDGE_ALIGN_GAIN = 14;
+const EDGE_ALIGN_GAIN = 11;
 
 const WALL_LEFT = 1;
 const WALL_RIGHT = 2;
@@ -122,45 +110,6 @@ function createRng(seed: number): () => number {
   };
 }
 
-/** Liang-Barsky segment-vs-AABB intersection returning entry/exit midpoint if hit */
-function intersectSegmentBox(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  minX: number,
-  minY: number,
-  maxX: number,
-  maxY: number,
-): { x: number; y: number } | null {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  let t0 = 0;
-  let t1 = 1;
-
-  const p = [-dx, dx, -dy, dy];
-  const q = [x1 - minX, maxX - x1, y1 - minY, maxY - y1];
-
-  for (let i = 0; i < 4; i++) {
-    if (Math.abs(p[i]) < 1e-8) {
-      if (q[i] < 0) return null;
-    } else {
-      const r = q[i] / p[i];
-      if (p[i] < 0) {
-        if (r > t1) return null;
-        if (r > t0) t0 = r;
-      } else {
-        if (r < t0) return null;
-        if (r < t1) t1 = r;
-      }
-    }
-  }
-
-  if (t0 > t1) return null;
-  const tm = (t0 + t1) * 0.5;
-  return { x: x1 + dx * tm, y: y1 + dy * tm };
-}
-
 const SEEDS = [0x2f91a4b7, 0x7c3e19d5, 0x94a26f11, 0x41b8d203];
 
 export class CleavePhysics {
@@ -171,38 +120,43 @@ export class CleavePhysics {
   reducedMotion = false;
 
   blocks: CleaveBlock[] = [];
+  lightNodes: LivingLightNode[] = [];
+  blooms: FieldBloom[] = [];
   palette: CleavePalette;
   modified = false;
-  fusePreview: FusePreview | null = null;
-  totalImpactCleaves = 0;
-  totalWallShifts = 0;
   elapsed = 0;
+  totalWallWaves = 0;
+
+  /** Smoothed center-of-mass of all slabs so the shared light field breathes with the sculpture */
+  packCenterX = 640;
+  packCenterY = 400;
+  /** Smoothed bounding span of the slab cluster for ambient pavilion flanks */
+  packMinX = 200;
+  packMaxX = 1080;
+  packMinY = 120;
+  packMaxY = 700;
 
   private nextId = 1;
   private seedIndex = 0;
   private settleTimer = 0;
-  /** Single quiet opening cleave on fresh load; canceled immediately on user input */
-  private openingCleaveTimer: number | null = 0.55;
+  private wallPaletteCursor = 0;
   private supportBuf = new Uint8Array(64);
-  private pendingImpactCleaves: PendingImpactCleave[] = [];
-  private impactCleavesThisStep = 0;
 
   constructor(width: number, height: number, topInset: number, reducedMotion: boolean) {
     this.width = Math.max(280, width);
     this.height = Math.max(240, height);
     this.topInset = topInset;
     this.reducedMotion = reducedMotion;
-    this.gap = this.width < 520 ? 4 : 6;
+    this.gap = this.width < 520 ? 5 : 7;
     this.palette = readCleavePalette();
-    this.openingCleaveTimer = reducedMotion ? null : 0.55;
     this.buildInitial(SEEDS[0]);
   }
 
   getStageBounds(): StageBounds {
-    const minX = 12;
+    const minX = 14;
     const minY = this.topInset + 8;
-    const maxX = Math.max(minX + 64, this.width - 12);
-    const maxY = Math.max(minY + 64, this.height - 12);
+    const maxX = Math.max(minX + 64, this.width - 14);
+    const maxY = Math.max(minY + 64, this.height - 14);
     return { minX, minY, maxX, maxY };
   }
 
@@ -210,30 +164,21 @@ export class CleavePhysics {
     this.palette = readCleavePalette();
   }
 
-  cancelOpeningCleave(): void {
-    this.openingCleaveTimer = null;
-  }
-
   grabBlock(block: CleaveBlock, pointerId: number): void {
-    this.cancelOpeningCleave();
     block.heldByPointer = pointerId;
     block.heldTargetX = block.x;
     block.heldTargetY = block.y;
-    block.vx = 0;
-    block.vy = 0;
+    block.vx *= 0.25;
+    block.vy *= 0.25;
   }
 
   dragBlock(block: CleaveBlock, targetX: number, targetY: number, vx: number, vy: number): void {
     this.modified = true;
-    this.clearFusePreview();
     block.heldTargetX = targetX;
     block.heldTargetY = targetY;
-    block.vx = vx;
-    block.vy = vy;
-    // Gently slosh internal light opposite to hand acceleration for optical glass weight
+    // Stir the living light field gently in the wake of the moving hand
     if (!this.reducedMotion) {
-      block.lightVx += Math.max(-2.2, Math.min(2.2, -vx * 0.0007));
-      block.lightVy += Math.max(-2.2, Math.min(2.2, -vy * 0.0007));
+      this.stirLightField(block.x, block.y, vx, vy, block.w * block.h);
     }
   }
 
@@ -241,42 +186,11 @@ export class CleavePhysics {
     block.heldByPointer = null;
     block.heldTargetX = block.x;
     block.heldTargetY = block.y;
-    block.vx = vx;
-    block.vy = vy;
-    if (this.fusePreview?.heldId === block.id) {
-      this.fusePreview = null;
-    }
-  }
-
-  updateFusePreview(block: CleaveBlock, progress: number): void {
-    const clamped = Math.max(0, Math.min(1, progress));
-    if (clamped <= 0.001) {
-      if (this.fusePreview?.heldId === block.id) {
-        this.fusePreview = null;
-      }
-      return;
-    }
-    const partner = this.findNearestFusePartner(block);
-    if (!partner) {
-      if (this.fusePreview?.heldId === block.id) {
-        this.fusePreview = null;
-      }
-      return;
-    }
-    const dx = block.x - partner.x;
-    const dy = block.y - partner.y;
-    const len = Math.max(1, Math.hypot(dx, dy));
-    this.fusePreview = {
-      heldId: block.id,
-      partnerId: partner.id,
-      progress: clamped,
-      dirX: dx / len,
-      dirY: dy / len,
-    };
-  }
-
-  clearFusePreview(): void {
-    this.fusePreview = null;
+    // Heavier monoliths convert flick energy into deeper, more deliberate momentum
+    const area = block.w * block.h;
+    const weightScale = Math.max(0.62, Math.min(1.0, 1.05 - area / 280000));
+    block.vx = vx * weightScale;
+    block.vy = vy * weightScale;
   }
 
   resize(width: number, height: number, topInset: number): void {
@@ -287,7 +201,7 @@ export class CleavePhysics {
     this.width = Math.max(280, width);
     this.height = Math.max(240, height);
     this.topInset = topInset;
-    this.gap = this.width < 520 ? 4 : 6;
+    this.gap = this.width < 520 ? 5 : 7;
 
     const nextBounds = this.getStageBounds();
     const nextCenterX = (nextBounds.minX + nextBounds.maxX) * 0.5;
@@ -305,7 +219,12 @@ export class CleavePhysics {
       b.heldTargetX = b.x;
       b.heldTargetY = b.y;
     }
+    for (const node of this.lightNodes) {
+      node.x += dx;
+      node.y += dy;
+    }
     this.solveCollisions(SOLVER_PASSES, false);
+    this.syncPackEnvelope(1);
     this.wake(0.9);
   }
 
@@ -313,27 +232,24 @@ export class CleavePhysics {
     if (!this.modified) {
       this.seedIndex = (this.seedIndex + 1) % SEEDS.length;
     }
-    this.cancelOpeningCleave();
-    this.clearFusePreview();
-    this.totalImpactCleaves = 0;
-    this.totalWallShifts = 0;
     this.refreshPalette();
+    this.blooms = [];
+    this.totalWallWaves = 0;
     this.buildInitial(SEEDS[this.seedIndex]);
   }
 
-  wake(duration = 1.8): void {
+  wake(duration = 2.0): void {
     this.settleTimer = Math.max(this.settleTimer, duration);
   }
 
-  private hasBlockMotion(): boolean {
+  hasBlockMotion(): boolean {
     if (this.settleTimer > 0.001) return true;
     for (const b of this.blocks) {
       if (
         b.heldByPointer !== null ||
-        Math.abs(b.vx) > 0.4 ||
-        Math.abs(b.vy) > 0.4 ||
-        Math.abs(b.pop - 1) > 0.002 ||
-        Math.abs(b.deform - 1) > 0.002
+        Math.abs(b.vx) > 0.35 ||
+        Math.abs(b.vy) > 0.35 ||
+        Math.abs(b.pop - 1) > 0.002
       ) {
         return true;
       }
@@ -342,19 +258,47 @@ export class CleavePhysics {
   }
 
   isAwake(): boolean {
-    // Keep serene internal light drift alive when motion is allowed
     if (!this.reducedMotion) {
       return true;
     }
-    if (this.openingCleaveTimer !== null || this.fusePreview !== null) {
-      return true;
-    }
-    for (const b of this.blocks) {
-      if (b.toneBlend < 0.999 || b.wallPulse > 0.002) {
-        return true;
-      }
+    if (this.blooms.length > 0) return true;
+    for (const n of this.lightNodes) {
+      if (n.toneBlend < 0.999) return true;
     }
     return this.hasBlockMotion();
+  }
+
+  private initLightField(rng: () => number): void {
+    const cx = this.packCenterX;
+    const cy = this.packCenterY;
+    const spanX = Math.max(200, this.packMaxX - this.packMinX);
+    const spanY = Math.max(180, this.packMaxY - this.packMinY);
+
+    // 5 living luminous cores sharing one continuous atmospheric field:
+    // warm terracotta heart at center (echoing reference image), surrounded by ice, amber, cobalt, and rose
+    const specs = [
+      { ax: 0.0, ay: 0.1, r: 0.56, alpha: 0.92, tone: 0, speed: 0.34 },
+      { ax: -0.34, ay: 0.24, r: 0.46, alpha: 0.7, tone: 1, speed: 0.28 },
+      { ax: 0.34, ay: 0.16, r: 0.48, alpha: 0.72, tone: 2, speed: 0.31 },
+      { ax: 0.12, ay: -0.26, r: 0.5, alpha: 0.64, tone: 3, speed: 0.24 },
+      { ax: -0.22, ay: -0.14, r: 0.42, alpha: 0.56, tone: 5, speed: 0.37 },
+    ];
+
+    this.lightNodes = specs.map((s) => ({
+      x: cx + s.ax * spanX,
+      y: cy + s.ay * spanY,
+      vx: 0,
+      vy: 0,
+      anchorX: s.ax,
+      anchorY: s.ay,
+      radiusScale: s.r,
+      alpha: s.alpha,
+      phase: rng() * Math.PI * 2,
+      speed: s.speed,
+      toneIndex: s.tone,
+      prevToneIndex: s.tone,
+      toneBlend: 1,
+    }));
   }
 
   private buildInitial(seed: number): void {
@@ -362,11 +306,12 @@ export class CleavePhysics {
     this.blocks = [];
     this.nextId = 1;
     this.modified = false;
+    this.blooms = [];
 
-    const availH = Math.max(180, this.height - this.topInset - 24);
+    const availH = Math.max(180, this.height - this.topInset - 28);
     const isNarrow = this.width < 620;
-    const clusterW = Math.round(this.width * (isNarrow ? 0.84 : 0.72));
-    const clusterH = Math.round(availH * (isNarrow ? 0.78 : 0.76));
+    const clusterW = Math.round(this.width * (isNarrow ? 0.84 : 0.7));
+    const clusterH = Math.round(availH * (isNarrow ? 0.76 : 0.74));
     const cx = this.width * 0.5;
     const cy = this.topInset + (this.height - this.topInset) * 0.5;
 
@@ -388,13 +333,13 @@ export class CleavePhysics {
       const keepHero = r.depth === 1 && step === 2;
       const keepMid = r.depth === 2 && step === 4;
       const keepSlab = r.depth === 3 && step === 10;
-      const minSplitDim = isNarrow ? 26 : 34;
+      const minSplitDim = isNarrow ? 44 : 64;
 
       const shouldSplit =
         !keepHero &&
         !keepMid &&
         !keepSlab &&
-        (r.depth < 4 || (r.depth < 5 && step % 2 === 1)) &&
+        r.depth < 4 &&
         Math.max(r.w, r.h) > minSplitDim;
 
       if (!shouldSplit) {
@@ -404,7 +349,7 @@ export class CleavePhysics {
 
       const splitVertical =
         r.w > r.h * 1.12 ? true : r.h > r.w * 1.12 ? false : rng() < 0.52;
-      const ratio = 0.28 + rng() * 0.44;
+      const ratio = 0.3 + rng() * 0.4;
       const g = this.gap;
 
       if (splitVertical) {
@@ -420,47 +365,29 @@ export class CleavePhysics {
       }
     }
 
-    // Hero monolith opens with warm terracotta light core (echoing reference image),
-    // flanked by cool ice, amber, cobalt, jade, and rose glass cores
     const byArea = [...leaves].sort((a, b) => b.w * b.h - a.w * a.h);
-    const pattern = [0, 1, 2, 3, 4, 5, 1, 0, 3, 2, 4, 1, 5, 0];
-
-    for (let i = 0; i < byArea.length; i++) {
-      const r = byArea[i];
-      const toneIndex = pattern[i % pattern.length];
+    for (const r of byArea) {
       this.blocks.push({
         id: this.nextId++,
         x: r.x,
         y: r.y,
-        w: Math.max(16, Math.round(r.w)),
-        h: Math.max(16, Math.round(r.h)),
+        w: Math.max(28, Math.round(r.w)),
+        h: Math.max(28, Math.round(r.h)),
         vx: 0,
         vy: 0,
-        deform: 1,
-        deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.96,
+        pop: this.reducedMotion ? 1 : 0.97,
         popVel: 0,
-        toneIndex,
-        prevToneIndex: toneIndex,
-        toneBlend: 1,
-        lightX: (rng() - 0.5) * 0.18,
-        lightY: 0.1 + (rng() - 0.5) * 0.14,
-        lightVx: 0,
-        lightVy: 0,
-        lightPhase: rng() * Math.PI * 2,
-        wallPulse: 0,
-        wallHitSide: 0,
-        wallShiftCooldown: 0,
-        name: TONE_NAMES[toneIndex],
         heldByPointer: null,
         heldTargetX: r.x,
         heldTargetY: r.y,
-        splitCooldown: 0,
+        wallCooldown: 0,
       });
     }
 
     this.solveCollisions(SOLVER_PASSES, false);
-    this.wake(this.reducedMotion ? 0.05 : 0.8);
+    this.syncPackEnvelope(1);
+    this.initLightField(rng);
+    this.wake(this.reducedMotion ? 0.05 : 0.6);
   }
 
   findBlockAt(x: number, y: number, pad = 0): CleaveBlock | null {
@@ -476,414 +403,126 @@ export class CleavePhysics {
     return null;
   }
 
-  private pickContrastingTone(excludeA: number, excludeB = -1): number {
-    const candidates = [0, 1, 2, 3, 4, 5].filter((t) => t !== excludeA && t !== excludeB);
-    return candidates[(this.nextId * 7) % candidates.length];
+  /** Moving slabs physically drag, swell, and wake the living shared light field */
+  private stirLightField(x: number, y: number, vx: number, vy: number, area: number): void {
+    const speed = Math.hypot(vx, vy);
+    if (speed < 12) return;
+    const massFactor = Math.max(0.45, Math.min(1.8, Math.sqrt(area) / 170));
+    const reach = Math.max(220, Math.min(this.width, this.height) * 0.62);
+
+    for (const node of this.lightNodes) {
+      const dx = node.x - x;
+      const dy = node.y - y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < reach) {
+        const falloff = 1 - dist / reach;
+        const influence = falloff * falloff * massFactor;
+        // Slipstream drag pulls light in the block's wake + subtle organic swirl
+        node.vx += (vx * 0.16 - (dy / Math.max(24, dist)) * speed * 0.035) * influence * 0.14;
+        node.vy += (vy * 0.16 + (dx / Math.max(24, dist)) * speed * 0.035) * influence * 0.14;
+      }
+    }
   }
 
-  private triggerWallShift(block: CleaveBlock, side: 1 | 2 | 3 | 4, impact: number): void {
-    if (impact < 55 || block.wallShiftCooldown > 0) return;
+  /** Wall impact sends a living luminous wave and hue transformation across the shared gradient */
+  private triggerWallWave(block: CleaveBlock, hitX: number, hitY: number, impact: number): void {
+    if (impact < 45 || block.wallCooldown > 0) return;
 
-    block.wallShiftCooldown = 0.18;
-    block.prevToneIndex = block.toneIndex;
-    const step = 1 + ((side + block.id) % 3);
-    block.toneIndex = (block.toneIndex + step) % TONE_NAMES.length;
-    block.name = TONE_NAMES[block.toneIndex];
-    block.toneBlend = this.reducedMotion ? 1 : 0;
-    block.wallHitSide = side;
-    block.wallPulse = this.reducedMotion ? 0 : Math.min(1, 0.55 + impact / 900);
-    this.totalWallShifts++;
+    block.wallCooldown = 0.22;
+    this.totalWallWaves++;
 
-    // Splash the internal luminous core toward the struck wall so light ripples back through the flutes
+    this.wallPaletteCursor = (this.wallPaletteCursor + 1) % TONE_COUNT;
+    const nextTone = (this.wallPaletteCursor + (block.id % 3)) % TONE_COUNT;
+
+    // Shift the two light nodes closest to the wall impact to fresh luminous hues
+    const byDist = [...this.lightNodes].sort(
+      (a, b) => Math.hypot(a.x - hitX, a.y - hitY) - Math.hypot(b.x - hitX, b.y - hitY),
+    );
+    const shiftCount = impact > 240 ? 2 : 1;
+    for (let i = 0; i < Math.min(shiftCount, byDist.length); i++) {
+      const node = byDist[i];
+      node.prevToneIndex = node.toneIndex;
+      node.toneIndex = (nextTone + i * 2) % TONE_COUNT;
+      node.toneBlend = this.reducedMotion ? 1 : 0;
+
+      // Pull the living node toward the impact point so the gradient visibly surges from the wall
+      const dx = hitX - node.x;
+      const dy = hitY - node.y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      const surge = Math.min(420, 140 + impact * 0.45);
+      node.vx += (dx / d) * surge;
+      node.vy += (dy / d) * surge;
+    }
+
     if (!this.reducedMotion) {
-      const kick = Math.min(2.6, 0.9 + impact * 0.0018);
-      if (side === 1) block.lightVx -= kick;
-      else if (side === 2) block.lightVx += kick;
-      else if (side === 3) block.lightVy -= kick;
-      else if (side === 4) block.lightVy += kick;
-    }
-  }
-
-  private emitCleaveRipple(cx: number, cy: number, radius: number, excludeA: number, excludeB: number): void {
-    if (this.reducedMotion) return;
-    for (const b of this.blocks) {
-      if (b.id === excludeA || b.id === excludeB || b.heldByPointer !== null) continue;
-      const dx = b.x - cx;
-      const dy = b.y - cy;
-      const d = Math.hypot(dx, dy);
-      if (d > 1 && d < radius) {
-        const falloff = (radius - d) / radius;
-        const massScale = Math.min(1.6, 5200 / Math.max(1800, b.w * b.h));
-        const pulse = 95 * falloff * massScale;
-        b.vx += (dx / d) * pulse;
-        b.vy += (dy / d) * pulse;
-      }
-    }
-  }
-
-  cleaveBlock(
-    block: CleaveBlock,
-    tapX: number,
-    tapY: number,
-    options?: {
-      forceVert?: boolean;
-      kick?: number;
-      carryVx?: number;
-      carryVy?: number;
-    },
-  ): [CleaveBlock, CleaveBlock] | null {
-    const idx = this.blocks.indexOf(block);
-    if (idx === -1) {
-      return null;
-    }
-
-    const minSplittable = 30;
-    if ((block.w < minSplittable && block.h < minSplittable) || this.blocks.length >= 72) {
-      if (!this.reducedMotion) {
-        block.popVel += 2.8;
-      }
-      this.wake(0.6);
-      return null;
-    }
-
-    this.modified = true;
-    this.blocks.splice(idx, 1);
-
-    const g = this.gap;
-    let splitVert: boolean;
-    if (options?.forceVert !== undefined) {
-      splitVert = options.forceVert ? block.w >= minSplittable : block.h < minSplittable;
-    } else {
-      splitVert = block.w >= block.h * 0.95;
-    }
-
-    const rippleRadius = Math.hypot(block.w, block.h) * 0.78 + 76;
-    const baseKick = this.reducedMotion ? 18 : (options?.kick ?? 205);
-    const carryVx = options?.carryVx ?? block.vx * 0.55;
-    const carryVy = options?.carryVy ?? block.vy * 0.55;
-
-    let first: CleaveBlock;
-    let second: CleaveBlock;
-
-    if (splitVert) {
-      const rawT = (tapX - (block.x - block.w * 0.5)) / block.w;
-      const ratio = Math.max(0.24, Math.min(0.76, rawT));
-      const w1 = Math.max(14, (block.w - g) * ratio);
-      const w2 = Math.max(14, block.w - g - w1);
-      const toneB = this.pickContrastingTone(block.toneIndex);
-      const x1 = block.x - block.w * 0.5 + w1 * 0.5;
-      const x2 = block.x + block.w * 0.5 - w2 * 0.5;
-      const tone1 = w1 >= w2 ? block.toneIndex : toneB;
-      const tone2 = w1 >= w2 ? toneB : block.toneIndex;
-
-      first = {
-        id: this.nextId++,
-        x: x1,
-        y: block.y,
-        w: w1,
-        h: block.h,
-        vx: carryVx - baseKick * (w2 / (w1 + w2) + 0.48),
-        vy: carryVy,
-        deform: this.reducedMotion ? 1 : 0.94,
-        deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.93,
-        popVel: 0,
-        toneIndex: tone1,
-        prevToneIndex: block.toneIndex,
-        toneBlend: tone1 === block.toneIndex ? 1 : 0.2,
-        lightX: 0.28,
-        lightY: block.lightY,
-        lightVx: -1.1,
-        lightVy: 0,
-        lightPhase: block.lightPhase + 0.7,
-        wallPulse: 0,
-        wallHitSide: 0,
-        wallShiftCooldown: 0.08,
-        name: TONE_NAMES[tone1],
-        heldByPointer: null,
-        heldTargetX: x1,
-        heldTargetY: block.y,
-        splitCooldown: 0.35,
-      };
-
-      second = {
-        id: this.nextId++,
-        x: x2,
-        y: block.y,
-        w: w2,
-        h: block.h,
-        vx: carryVx + baseKick * (w1 / (w1 + w2) + 0.48),
-        vy: carryVy,
-        deform: this.reducedMotion ? 1 : 0.94,
-        deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.93,
-        popVel: 0,
-        toneIndex: tone2,
-        prevToneIndex: block.toneIndex,
-        toneBlend: tone2 === block.toneIndex ? 1 : 0.2,
-        lightX: -0.28,
-        lightY: block.lightY,
-        lightVx: 1.1,
-        lightVy: 0,
-        lightPhase: block.lightPhase + 2.3,
-        wallPulse: 0,
-        wallHitSide: 0,
-        wallShiftCooldown: 0.08,
-        name: TONE_NAMES[tone2],
-        heldByPointer: null,
-        heldTargetX: x2,
-        heldTargetY: block.y,
-        splitCooldown: 0.35,
-      };
-    } else {
-      const rawT = (tapY - (block.y - block.h * 0.5)) / block.h;
-      const ratio = Math.max(0.24, Math.min(0.76, rawT));
-      const h1 = Math.max(14, (block.h - g) * ratio);
-      const h2 = Math.max(14, block.h - g - h1);
-      const toneB = this.pickContrastingTone(block.toneIndex);
-      const y1 = block.y - block.h * 0.5 + h1 * 0.5;
-      const y2 = block.y + block.h * 0.5 - h2 * 0.5;
-      const tone1 = h1 >= h2 ? block.toneIndex : toneB;
-      const tone2 = h1 >= h2 ? toneB : block.toneIndex;
-
-      first = {
-        id: this.nextId++,
-        x: block.x,
-        y: y1,
-        w: block.w,
-        h: h1,
-        vx: carryVx,
-        vy: carryVy - baseKick * (h2 / (h1 + h2) + 0.48),
-        deform: this.reducedMotion ? 1 : 1.06,
-        deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.93,
-        popVel: 0,
-        toneIndex: tone1,
-        prevToneIndex: block.toneIndex,
-        toneBlend: tone1 === block.toneIndex ? 1 : 0.2,
-        lightX: block.lightX,
-        lightY: 0.28,
-        lightVx: 0,
-        lightVy: -1.1,
-        lightPhase: block.lightPhase + 0.9,
-        wallPulse: 0,
-        wallHitSide: 0,
-        wallShiftCooldown: 0.08,
-        name: TONE_NAMES[tone1],
-        heldByPointer: null,
-        heldTargetX: block.x,
-        heldTargetY: y1,
-        splitCooldown: 0.35,
-      };
-
-      second = {
-        id: this.nextId++,
-        x: block.x,
-        y: y2,
-        w: block.w,
-        h: h2,
-        vx: carryVx,
-        vy: carryVy + baseKick * (h1 / (h1 + h2) + 0.48),
-        deform: this.reducedMotion ? 1 : 1.06,
-        deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.93,
-        popVel: 0,
-        toneIndex: tone2,
-        prevToneIndex: block.toneIndex,
-        toneBlend: tone2 === block.toneIndex ? 1 : 0.2,
-        lightX: block.lightX,
-        lightY: -0.28,
-        lightVx: 0,
-        lightVy: 1.1,
-        lightPhase: block.lightPhase + 2.5,
-        wallPulse: 0,
-        wallHitSide: 0,
-        wallShiftCooldown: 0.08,
-        name: TONE_NAMES[tone2],
-        heldByPointer: null,
-        heldTargetX: block.x,
-        heldTargetY: y2,
-        splitCooldown: 0.35,
-      };
-    }
-
-    this.blocks.push(first, second);
-    this.emitCleaveRipple(block.x, block.y, rippleRadius, first.id, second.id);
-    this.solveCollisions(SOLVER_PASSES, false);
-    this.wake(this.reducedMotion ? 0.35 : 2.0);
-    return [first, second];
-  }
-
-  /**
-   * Swipe-to-slice: drag across empty ground through blocks to cleave every slab crossed
-   * along the exact blade direction in one fluid stroke.
-   */
-  sliceSegment(
-    x1: number,
-    y1: number,
-    x2: number,
-    y2: number,
-    visitedIds: Set<number>,
-  ): number {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len = Math.hypot(dx, dy);
-    if (len < 3) return 0;
-
-    const preferVert = Math.abs(dy) > Math.abs(dx);
-    const bladeDirX = dx / len;
-    const bladeDirY = dy / len;
-
-    const hits: Array<{ block: CleaveBlock; hitX: number; hitY: number }> = [];
-    for (const b of this.blocks) {
-      if (b.heldByPointer !== null || visitedIds.has(b.id) || b.splitCooldown > 0) continue;
-      if (Math.max(b.w, b.h) < 34) continue;
-
-      const hit = intersectSegmentBox(
-        x1,
-        y1,
-        x2,
-        y2,
-        b.x - b.w * 0.5,
-        b.y - b.h * 0.5,
-        b.x + b.w * 0.5,
-        b.y + b.h * 0.5,
-      );
-      if (hit) {
-        hits.push({ block: b, hitX: hit.x, hitY: hit.y });
-      }
-    }
-
-    let slicedCount = 0;
-    for (const h of hits) {
-      if (!this.blocks.includes(h.block)) continue;
-      visitedIds.add(h.block.id);
-      const children = this.cleaveBlock(h.block, h.hitX, h.hitY, {
-        forceVert: preferVert,
-        kick: 235,
-        carryVx: h.block.vx * 0.45 + bladeDirX * 95,
-        carryVy: h.block.vy * 0.45 + bladeDirY * 95,
+      const diag = Math.hypot(this.width, this.height);
+      this.blooms.push({
+        x: hitX,
+        y: hitY,
+        radius: 40,
+        maxRadius: Math.min(diag * 0.72, 260 + impact * 0.55),
+        progress: 0,
+        toneIndex: nextTone,
+        strength: Math.min(1, 0.52 + impact / 720),
       });
-      if (children) {
-        visitedIds.add(children[0].id);
-        visitedIds.add(children[1].id);
-        slicedCount++;
+      if (this.blooms.length > 8) {
+        this.blooms.splice(0, this.blooms.length - 8);
       }
     }
-
-    return slicedCount;
   }
 
-  findNearestFusePartner(block: CleaveBlock): CleaveBlock | null {
-    if (this.blocks.length <= 2) {
-      return null;
+  private syncPackEnvelope(lerp: number): void {
+    if (this.blocks.length === 0) return;
+    let sumArea = 0;
+    let sumX = 0;
+    let sumY = 0;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const b of this.blocks) {
+      const a = b.w * b.h;
+      sumArea += a;
+      sumX += b.x * a;
+      sumY += b.y * a;
+      minX = Math.min(minX, b.x - b.w * 0.5);
+      maxX = Math.max(maxX, b.x + b.w * 0.5);
+      minY = Math.min(minY, b.y - b.h * 0.5);
+      maxY = Math.max(maxY, b.y + b.h * 0.5);
     }
 
-    let best: CleaveBlock | null = null;
-    let bestEdgeDist = 42;
-
-    for (const other of this.blocks) {
-      if (other.id === block.id || other.heldByPointer !== null) {
-        continue;
-      }
-      const dx = Math.max(0, Math.abs(other.x - block.x) - (other.w + block.w) * 0.5);
-      const dy = Math.max(0, Math.abs(other.y - block.y) - (other.h + block.h) * 0.5);
-      const edgeDist = Math.hypot(dx, dy);
-      if (edgeDist < bestEdgeDist) {
-        bestEdgeDist = edgeDist;
-        best = other;
-      }
-    }
-    return best;
-  }
-
-  fuseWithNearestNeighbor(block: CleaveBlock): CleaveBlock | null {
-    const best = this.findNearestFusePartner(block);
-    if (!best) {
-      return null;
-    }
-
-    this.modified = true;
-    this.clearFusePreview();
-
-    const areaA = block.w * block.h;
-    const areaB = best.w * best.h;
-    const totalArea = areaA + areaB + this.gap * Math.min(block.w, block.h);
-
-    const spanX =
-      Math.max(block.x + block.w * 0.5, best.x + best.w * 0.5) -
-      Math.min(block.x - block.w * 0.5, best.x - best.w * 0.5);
-    const spanY =
-      Math.max(block.y + block.h * 0.5, best.y + best.h * 0.5) -
-      Math.min(block.y - block.h * 0.5, best.y - best.h * 0.5);
-
-    const aspect = Math.max(0.42, Math.min(2.4, spanX / Math.max(16, spanY)));
-    const { minX, minY, maxX, maxY } = this.getStageBounds();
-    const maxW = Math.max(32, maxX - minX - 20);
-    const maxH = Math.max(32, maxY - minY - 20);
-    const newW = Math.min(maxW, Math.max(24, Math.sqrt(totalArea * aspect)));
-    const newH = Math.min(maxH, Math.max(24, totalArea / newW));
-
-    const dominant = areaA >= areaB ? block : best;
-    const other = dominant === block ? best : block;
-    const mx = (block.x * areaA + best.x * areaB) / (areaA + areaB);
-    const my = (block.y * areaA + best.y * areaB) / (areaA + areaB);
-    const merged: CleaveBlock = {
-      id: this.nextId++,
-      x: mx,
-      y: my,
-      w: newW,
-      h: newH,
-      vx: 0,
-      vy: 0,
-      deform: 1,
-      deformVel: 0,
-      pop: this.reducedMotion ? 1 : 1.07,
-      popVel: 0,
-      toneIndex: dominant.toneIndex,
-      prevToneIndex: other.toneIndex,
-      toneBlend: this.reducedMotion ? 1 : 0.25,
-      lightX: 0,
-      lightY: 0.1,
-      lightVx: 0,
-      lightVy: 0,
-      lightPhase: dominant.lightPhase,
-      wallPulse: 0,
-      wallHitSide: 0,
-      wallShiftCooldown: 0.12,
-      name: dominant.name,
-      heldByPointer: block.heldByPointer,
-      heldTargetX: mx,
-      heldTargetY: my,
-      splitCooldown: 0.35,
-    };
-
-    this.blocks = this.blocks.filter((b) => b.id !== block.id && b.id !== best.id);
-    this.blocks.push(merged);
-    this.solveCollisions(SOLVER_PASSES, false);
-    this.wake(this.reducedMotion ? 0.35 : 1.8);
-    return merged;
+    const tx = sumX / Math.max(1, sumArea);
+    const ty = sumY / Math.max(1, sumArea);
+    this.packCenterX += (tx - this.packCenterX) * lerp;
+    this.packCenterY += (ty - this.packCenterY) * lerp;
+    this.packMinX += (minX - this.packMinX) * lerp;
+    this.packMaxX += (maxX - this.packMaxX) * lerp;
+    this.packMinY += (minY - this.packMinY) * lerp;
+    this.packMaxY += (maxY - this.packMaxY) * lerp;
   }
 
   plow(px: number, py: number, vx: number, vy: number): void {
     this.modified = true;
-    const handRadius = Math.min(this.width, this.height) * 0.08 + 20;
+    const handRadius = Math.min(this.width, this.height) * 0.08 + 22;
     for (const b of this.blocks) {
-      if (b.heldByPointer !== null) {
-        continue;
-      }
+      if (b.heldByPointer !== null) continue;
       const dx = b.x - px;
       const dy = b.y - py;
       const d = Math.hypot(dx, dy);
       const reach = Math.hypot(b.w, b.h) * 0.44 + handRadius;
       if (d < reach && d > 0.1) {
         const falloff = (reach - d) / reach;
-        const invMass = Math.min(2.4, 2600 / Math.max(600, b.w * b.h));
-        b.vx += ((dx / d) * falloff * 140 + vx * 0.28 * falloff) * invMass;
-        b.vy += ((dy / d) * falloff * 140 + vy * 0.28 * falloff) * invMass;
+        // Heavy slabs resist plowing with genuine tonnage
+        const invMass = Math.min(1.4, 2600 / Math.max(1800, b.w * b.h));
+        b.vx += ((dx / d) * falloff * 110 + vx * 0.22 * falloff) * invMass;
+        b.vy += ((dy / d) * falloff * 110 + vy * 0.22 * falloff) * invMass;
       }
     }
-    this.wake(1.6);
+    if (!this.reducedMotion) {
+      this.stirLightField(px, py, vx * 1.4, vy * 1.4, 42000);
+    }
+    this.wake(1.8);
   }
 
   private applyEdgeAlignment(subDt: number, pullEnvelope: number): void {
@@ -896,8 +535,8 @@ export class CleavePhysics {
       if (A.heldByPointer !== null) continue;
 
       const speed = Math.hypot(A.vx, A.vy);
-      if (speed > 110) continue;
-      const slowFactor = 1 / (1 + speed / 34);
+      if (speed > 85) continue;
+      const slowFactor = 1 / (1 + speed / 28);
 
       const mA = A.w * A.h;
       const aLeft = A.x - A.w * 0.5;
@@ -980,70 +619,6 @@ export class CleavePhysics {
     }
   }
 
-  private maybeQueueImpactCleave(
-    A: CleaveBlock,
-    B: CleaveBlock,
-    impactSpeed: number,
-    hitHorizontal: boolean,
-  ): void {
-    if (
-      impactSpeed < IMPACT_CLEAVE_SPEED ||
-      this.blocks.length + this.pendingImpactCleaves.length >= IMPACT_CLEAVE_BLOCK_CAP ||
-      this.impactCleavesThisStep + this.pendingImpactCleaves.length >= MAX_IMPACT_CLEAVES_PER_STEP
-    ) {
-      return;
-    }
-
-    const speedA = Math.hypot(A.vx, A.vy);
-    const speedB = Math.hypot(B.vx, B.vy);
-    const ordered = speedA >= speedB ? [B, A] : [A, B];
-
-    for (const victim of ordered) {
-      if (
-        victim.heldByPointer !== null ||
-        victim.splitCooldown > 0 ||
-        Math.max(victim.w, victim.h) < 68 ||
-        Math.min(victim.w, victim.h) < 38
-      ) {
-        continue;
-      }
-      if (this.pendingImpactCleaves.some((item) => item.block.id === victim.id)) {
-        continue;
-      }
-
-      const striker = victim === A ? B : A;
-      const preferVert = hitHorizontal ? victim.w > victim.h * 1.35 : victim.w >= victim.h * 0.72;
-      this.pendingImpactCleaves.push({
-        block: victim,
-        hitX: victim.x * 0.7 + striker.x * 0.3,
-        hitY: victim.y * 0.7 + striker.y * 0.3,
-        preferVert,
-        carryVx: victim.vx * 0.75 + striker.vx * 0.16,
-        carryVy: victim.vy * 0.75 + striker.vy * 0.16,
-      });
-      return;
-    }
-  }
-
-  private flushPendingImpactCleaves(): void {
-    if (this.pendingImpactCleaves.length === 0) return;
-    const queue = this.pendingImpactCleaves.splice(0, this.pendingImpactCleaves.length);
-    for (const item of queue) {
-      if (this.impactCleavesThisStep >= MAX_IMPACT_CLEAVES_PER_STEP) break;
-      if (!this.blocks.includes(item.block)) continue;
-      const children = this.cleaveBlock(item.block, item.hitX, item.hitY, {
-        forceVert: item.preferVert,
-        kick: 250,
-        carryVx: item.carryVx,
-        carryVy: item.carryVy,
-      });
-      if (children) {
-        this.impactCleavesThisStep++;
-        this.totalImpactCleaves++;
-      }
-    }
-  }
-
   private solveCollisions(passes: number, applyVelocity: boolean): void {
     const n = this.blocks.length;
     if (n === 0) return;
@@ -1057,7 +632,6 @@ export class CleavePhysics {
     const pad = this.gap;
 
     for (let p = 0; p < passes; p++) {
-      // Clamp to stage walls, seed wall-support bits, and shift block gradients on wall impacts
       for (let i = 0; i < n; i++) {
         const b = this.blocks[i];
         const halfW = b.w * 0.5;
@@ -1070,7 +644,7 @@ export class CleavePhysics {
           if (applyVelocity && p === 0 && b.vx < 0) {
             const impact = -b.vx;
             if (!held) b.vx = impact * WALL_RESTITUTION;
-            this.triggerWallShift(b, 1, impact);
+            this.triggerWallWave(b, minX, b.y, impact);
           }
         } else if (b.x >= maxX - halfW - 0.05) {
           b.x = maxX - halfW;
@@ -1078,7 +652,7 @@ export class CleavePhysics {
           if (applyVelocity && p === 0 && b.vx > 0) {
             const impact = b.vx;
             if (!held) b.vx = -impact * WALL_RESTITUTION;
-            this.triggerWallShift(b, 2, impact);
+            this.triggerWallWave(b, maxX, b.y, impact);
           }
         }
 
@@ -1088,7 +662,7 @@ export class CleavePhysics {
           if (applyVelocity && p === 0 && b.vy < 0) {
             const impact = -b.vy;
             if (!held) b.vy = impact * WALL_RESTITUTION;
-            this.triggerWallShift(b, 3, impact);
+            this.triggerWallWave(b, b.x, minY, impact);
           }
         } else if (b.y >= maxY - halfH - 0.05) {
           b.y = maxY - halfH;
@@ -1096,7 +670,7 @@ export class CleavePhysics {
           if (applyVelocity && p === 0 && b.vy > 0) {
             const impact = b.vy;
             if (!held) b.vy = -impact * WALL_RESTITUTION;
-            this.triggerWallShift(b, 4, impact);
+            this.triggerWallWave(b, b.x, maxY, impact);
           }
         }
       }
@@ -1209,21 +783,13 @@ export class CleavePhysics {
               const relVx = (B.vx - A.vx) * signX;
               if (relVx < 0) {
                 const impactSpeed = -relVx;
-                if (p === 0) {
-                  this.maybeQueueImpactCleave(A, B, impactSpeed, true);
-                  if (!this.reducedMotion && impactSpeed > 160) {
-                    const slosh = Math.min(1.8, impactSpeed * 0.0014);
-                    A.lightVx += signX * slosh;
-                    B.lightVx -= signX * slosh;
-                  }
-                }
                 const imp = (1 + BLOCK_RESTITUTION) * relVx;
                 if (!heldA && !pinAX) A.vx += signX * imp * wA;
                 if (!heldB && !pinBX) B.vx -= signX * imp * wB;
-                if (p === 0 && !this.reducedMotion && impactSpeed > 150) {
-                  const kick = Math.min(1.0, impactSpeed * 0.0012);
-                  A.deformVel -= kick * wA;
-                  B.deformVel -= kick * wB;
+                if (p === 0 && !this.reducedMotion && impactSpeed > 180) {
+                  const seamX = (A.x + B.x) * 0.5;
+                  const seamY = (A.y + B.y) * 0.5;
+                  this.stirLightField(seamX, seamY, (A.vx + B.vx) * 0.5, (A.vy + B.vy) * 0.5, Math.max(mA, mB));
                 }
               }
             }
@@ -1279,21 +845,13 @@ export class CleavePhysics {
               const relVy = (B.vy - A.vy) * signY;
               if (relVy < 0) {
                 const impactSpeed = -relVy;
-                if (p === 0) {
-                  this.maybeQueueImpactCleave(A, B, impactSpeed, false);
-                  if (!this.reducedMotion && impactSpeed > 160) {
-                    const slosh = Math.min(1.8, impactSpeed * 0.0014);
-                    A.lightVy += signY * slosh;
-                    B.lightVy -= signY * slosh;
-                  }
-                }
                 const imp = (1 + BLOCK_RESTITUTION) * relVy;
                 if (!heldA && !pinAY) A.vy += signY * imp * wA;
                 if (!heldB && !pinBY) B.vy -= signY * imp * wB;
-                if (p === 0 && !this.reducedMotion && impactSpeed > 150) {
-                  const kick = Math.min(1.0, impactSpeed * 0.0012);
-                  A.deformVel += kick * wA;
-                  B.deformVel += kick * wB;
+                if (p === 0 && !this.reducedMotion && impactSpeed > 180) {
+                  const seamX = (A.x + B.x) * 0.5;
+                  const seamY = (A.y + B.y) * 0.5;
+                  this.stirLightField(seamX, seamY, (A.vx + B.vx) * 0.5, (A.vy + B.vy) * 0.5, Math.max(mA, mB));
                 }
               }
             }
@@ -1303,152 +861,157 @@ export class CleavePhysics {
     }
   }
 
-  private performQuietOpeningCleave(): void {
-    const candidate = this.blocks[1] ?? this.blocks[0];
-    if (!candidate) return;
-    this.cleaveBlock(candidate, candidate.x + candidate.w * 0.08, candidate.y - candidate.h * 0.06, {
-      kick: 155,
-    });
-    this.modified = false;
+  private stepLightField(dt: number): void {
+    const spanX = Math.max(220, this.packMaxX - this.packMinX);
+    const spanY = Math.max(200, this.packMaxY - this.packMinY);
+    const { minX, minY, maxX, maxY } = this.getStageBounds();
+
+    // Advance luminous wall blooms
+    for (let i = this.blooms.length - 1; i >= 0; i--) {
+      const bloom = this.blooms[i];
+      bloom.progress += dt * 0.85;
+      if (bloom.progress >= 1) {
+        this.blooms.splice(i, 1);
+      } else {
+        const ease = 1 - Math.pow(1 - bloom.progress, 3);
+        bloom.radius = 40 + ease * (bloom.maxRadius - 40);
+      }
+    }
+
+    // Moving blocks continuously wake the living light field as they glide across the canvas
+    if (!this.reducedMotion) {
+      for (const b of this.blocks) {
+        if (Math.abs(b.vx) > 25 || Math.abs(b.vy) > 25) {
+          this.stirLightField(b.x, b.y, b.vx * 0.35, b.vy * 0.35, b.w * b.h);
+        }
+      }
+    }
+
+    // Update each living light node with serene breathing orbits + spring return to composition mass
+    for (const node of this.lightNodes) {
+      if (node.toneBlend < 1) {
+        node.toneBlend = Math.min(1, node.toneBlend + dt * 1.15);
+      }
+      if (this.reducedMotion) {
+        node.x = this.packCenterX + node.anchorX * spanX;
+        node.y = this.packCenterY + node.anchorY * spanY;
+        node.vx = 0;
+        node.vy = 0;
+        continue;
+      }
+
+      const orbitX = Math.sin(this.elapsed * node.speed + node.phase) * spanX * 0.14;
+      const orbitY = Math.cos(this.elapsed * node.speed * 0.82 + node.phase * 1.4) * spanY * 0.13;
+      const targetX = this.packCenterX + node.anchorX * spanX + orbitX;
+      const targetY = this.packCenterY + node.anchorY * spanY + orbitY;
+
+      node.vx += (targetX - node.x) * 2.4 * dt;
+      node.vy += (targetY - node.y) * 2.4 * dt;
+
+      const damp = Math.exp(-2.6 * dt);
+      node.vx *= damp;
+      node.vy *= damp;
+
+      node.x = Math.max(minX - 60, Math.min(maxX + 60, node.x + node.vx * dt));
+      node.y = Math.max(minY - 60, Math.min(maxY + 60, node.y + node.vy * dt));
+    }
   }
 
   step(rawDt: number): void {
     const dt = Math.min(0.032, Math.max(0.002, rawDt));
     this.elapsed += dt;
-    this.impactCleavesThisStep = 0;
-
-    if (this.openingCleaveTimer !== null) {
-      if (this.reducedMotion) {
-        this.openingCleaveTimer = null;
-      } else {
-        this.openingCleaveTimer -= dt;
-        if (this.openingCleaveTimer <= 0) {
-          this.openingCleaveTimer = null;
-          this.performQuietOpeningCleave();
-        }
-      }
-    }
 
     const anyHeld = this.blocks.some((b) => b.heldByPointer !== null);
     if (anyHeld) {
-      this.settleTimer = 1.8;
+      this.settleTimer = 2.0;
     } else {
       this.settleTimer = Math.max(0, this.settleTimer - dt);
     }
 
-    // Advance internal light cores, gradient crossfades, wall pulses, and elastic springs
     for (const b of this.blocks) {
-      if (b.splitCooldown > 0) {
-        b.splitCooldown = Math.max(0, b.splitCooldown - dt);
+      if (b.wallCooldown > 0) {
+        b.wallCooldown = Math.max(0, b.wallCooldown - dt);
       }
-      if (b.wallShiftCooldown > 0) {
-        b.wallShiftCooldown = Math.max(0, b.wallShiftCooldown - dt);
-      }
-      if (b.toneBlend < 1) {
-        b.toneBlend = Math.min(1, b.toneBlend + dt * 2.1);
-      }
-      if (b.wallPulse > 0) {
-        b.wallPulse = Math.max(0, b.wallPulse - dt * 2.0);
-        if (b.wallPulse === 0) {
-          b.wallHitSide = 0;
-        }
-      }
-
       if (this.reducedMotion) {
         b.pop = 1;
         b.popVel = 0;
-        b.deform = 1;
-        b.deformVel = 0;
-        b.lightX = 0;
-        b.lightY = 0.1;
-        b.lightVx = 0;
-        b.lightVy = 0;
       } else {
-        const popAcc = (1 - b.pop) * 225 - b.popVel * 21;
+        const popAcc = (1 - b.pop) * 180 - b.popVel * 20;
         b.popVel += popAcc * dt;
-        b.pop = Math.max(0.84, Math.min(1.14, b.pop + b.popVel * dt));
-
-        const defAcc = (1 - b.deform) * 205 - b.deformVel * 19;
-        b.deformVel += defAcc * dt;
-        b.deform = Math.max(0.92, Math.min(1.08, b.deform + b.deformVel * dt));
-
-        // Serene breathing target + velocity-reactive optical light slosh inside the glass
-        const driftX = Math.sin(this.elapsed * 0.48 + b.lightPhase) * 0.22;
-        const driftY = 0.08 + Math.cos(this.elapsed * 0.36 + b.lightPhase * 1.3) * 0.16;
-        const velShiftX = Math.max(-0.36, Math.min(0.36, b.vx * 0.00038));
-        const velShiftY = Math.max(-0.36, Math.min(0.36, b.vy * 0.00038));
-        const targetLx = driftX + velShiftX;
-        const targetLy = driftY + velShiftY;
-
-        b.lightVx += ((targetLx - b.lightX) * 18 - b.lightVx * 4.8) * dt;
-        b.lightVy += ((targetLy - b.lightY) * 18 - b.lightVy * 4.8) * dt;
-        b.lightX = Math.max(-0.68, Math.min(0.68, b.lightX + b.lightVx * dt));
-        b.lightY = Math.max(-0.68, Math.min(0.68, b.lightY + b.lightVy * dt));
+        b.pop = Math.max(0.9, Math.min(1.06, b.pop + b.popVel * dt));
       }
     }
 
-    // Only run the 8-substep packing solver when blocks are actively moving or settling
-    if (!this.hasBlockMotion()) {
-      return;
-    }
+    if (this.hasBlockMotion()) {
+      const { minX, minY, maxX, maxY } = this.getStageBounds();
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+      const subDt = dt / SUBSTEPS;
+      const pullEnvelope = anyHeld ? 1 : Math.min(1, Math.max(0.22, this.settleTimer * 1.2));
 
-    const { minX, minY, maxX, maxY } = this.getStageBounds();
-    const cx = (minX + maxX) * 0.5;
-    const cy = (minY + maxY) * 0.5;
-    const subDt = dt / SUBSTEPS;
-    const pullEnvelope = anyHeld ? 1 : Math.min(1, Math.max(0.2, this.settleTimer * 1.4));
+      for (let s = 0; s < SUBSTEPS; s++) {
+        for (const b of this.blocks) {
+          if (b.heldByPointer !== null) {
+            // Tactile physical tonnage when dragging: massive monoliths carry subtle weighted inertia
+            const area = b.w * b.h;
+            const massNorm = Math.min(1, area / 180000);
+            const followRate = 34 - massNorm * 16; // 34/s small -> 18/s giant monolith
+            const alpha = 1 - Math.exp(-followRate * subDt);
+            const halfW = b.w * 0.5;
+            const halfH = b.h * 0.5;
+            const nextX = b.x + (b.heldTargetX - b.x) * alpha;
+            const nextY = b.y + (b.heldTargetY - b.y) * alpha;
+            b.vx = (nextX - b.x) / subDt;
+            b.vy = (nextY - b.y) / subDt;
+            b.x = Math.max(minX + halfW, Math.min(maxX - halfW, nextX));
+            b.y = Math.max(minY + halfH, Math.min(maxY - halfH, nextY));
+            continue;
+          }
 
-    for (let s = 0; s < SUBSTEPS; s++) {
-      const heldFrac = 1 / (SUBSTEPS - s);
+          const speed = Math.hypot(b.vx, b.vy);
+          const pullScale = 1 / (1 + speed / ESCAPE_SPEED);
+          // Slightly gentler acceleration on massive monoliths for true sculptural weight
+          const area = b.w * b.h;
+          const massEase = 1 - Math.min(0.32, area / 420000);
+          b.vx += (cx - b.x) * MAGNET_KX * pullScale * pullEnvelope * massEase * subDt;
+          b.vy += (cy - b.y) * MAGNET_KY * pullScale * pullEnvelope * massEase * subDt;
 
-      for (const b of this.blocks) {
-        if (b.heldByPointer !== null) {
-          const halfW = b.w * 0.5;
-          const halfH = b.h * 0.5;
-          const nextX = b.x + (b.heldTargetX - b.x) * heldFrac;
-          const nextY = b.y + (b.heldTargetY - b.y) * heldFrac;
-          b.x = Math.max(minX + halfW, Math.min(maxX - halfW, nextX));
-          b.y = Math.max(minY + halfH, Math.min(maxY - halfH, nextY));
-          continue;
+          // Heavy slabs glide with stately inertia; smaller slabs settle smoothly
+          const fastBlend = Math.min(1, speed / 90);
+          const dampRate = (3.9 - massEase * 0.4) - fastBlend * 1.45;
+          const damp = Math.exp(-dampRate * subDt);
+          b.vx *= damp;
+          b.vy *= damp;
+
+          const nextSpeed = Math.hypot(b.vx, b.vy);
+          if (nextSpeed > MAX_SPEED) {
+            const scale = MAX_SPEED / nextSpeed;
+            b.vx *= scale;
+            b.vy *= scale;
+          }
+
+          b.x += b.vx * subDt;
+          b.y += b.vy * subDt;
         }
 
-        const speed = Math.hypot(b.vx, b.vy);
-        const pullScale = 1 / (1 + speed / ESCAPE_SPEED);
-        b.vx += (cx - b.x) * MAGNET_KX * pullScale * pullEnvelope * subDt;
-        b.vy += (cy - b.y) * MAGNET_KY * pullScale * pullEnvelope * subDt;
-
-        const fastBlend = Math.min(1, speed / 95);
-        const dampRate = 4.9 - fastBlend * 2.3;
-        const damp = Math.exp(-dampRate * subDt);
-        b.vx *= damp;
-        b.vy *= damp;
-
-        const nextSpeed = Math.hypot(b.vx, b.vy);
-        if (nextSpeed > MAX_SPEED) {
-          const scale = MAX_SPEED / nextSpeed;
-          b.vx *= scale;
-          b.vy *= scale;
+        if (!anyHeld) {
+          this.applyEdgeAlignment(subDt, pullEnvelope);
         }
 
-        b.x += b.vx * subDt;
-        b.y += b.vy * subDt;
+        this.solveCollisions(SOLVER_PASSES, true);
       }
 
-      if (!anyHeld) {
-        this.applyEdgeAlignment(subDt, pullEnvelope);
-      }
-
-      this.solveCollisions(SOLVER_PASSES, true);
-      this.flushPendingImpactCleaves();
-    }
-
-    if (!anyHeld && this.settleTimer <= 0.001) {
-      for (const b of this.blocks) {
-        if (Math.abs(b.vx) < 1.2 && Math.abs(b.vy) < 1.2) {
-          b.vx = 0;
-          b.vy = 0;
+      if (!anyHeld && this.settleTimer <= 0.001) {
+        for (const b of this.blocks) {
+          if (Math.abs(b.vx) < 1.0 && Math.abs(b.vy) < 1.0) {
+            b.vx = 0;
+            b.vy = 0;
+          }
         }
       }
     }
+
+    this.syncPackEnvelope(1 - Math.exp(-5.5 * dt));
+    this.stepLightField(dt);
   }
 }

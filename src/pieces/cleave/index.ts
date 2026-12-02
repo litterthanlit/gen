@@ -6,25 +6,13 @@ interface PointerSession {
   block: CleaveBlock | null;
   offsetX: number;
   offsetY: number;
-  startX: number;
-  startY: number;
   lastX: number;
   lastY: number;
   vx: number;
   vy: number;
   travel: number;
-  downTime: number;
   lastMoveTime: number;
-  holdTimer: number;
-  fusedDuringHold: boolean;
-  slicedIds: Set<number>;
   samples: Array<{ x: number; y: number; t: number }>;
-}
-
-interface BladePoint {
-  x: number;
-  y: number;
-  life: number;
 }
 
 interface RgbColor {
@@ -80,42 +68,19 @@ function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 }
 
-function buildFlutePattern(
-  ctx: CanvasRenderingContext2D,
-  lightRgb: RgbColor,
-  groundRgb: RgbColor,
-): CanvasPattern | null {
-  const tile = document.createElement('canvas');
-  tile.width = 4;
-  tile.height = 4;
-  const tctx = tile.getContext('2d');
-  if (!tctx) return null;
-
-  // Fine architectural vertical reed-glass ribs (4px pitch)
-  tctx.fillStyle = rgbaOf(lightRgb, 0.13);
-  tctx.fillRect(0, 0, 1, 4);
-  tctx.fillStyle = rgbaOf(groundRgb, 0.22);
-  tctx.fillRect(2, 0, 1, 4);
-
-  return ctx.createPattern(tile, 'repeat');
-}
-
-const FUSE_HOLD_MS = 360;
-const FUSE_PREVIEW_START_MS = 75;
-
 export const cleavePiece: PieceDefinition = {
   id: 'cleave',
   title: 'Cleave',
-  hint: 'Swipe to slice · fling to break · hold to fuse',
+  hint: 'Drag or fling the slabs',
   theme: 'dark',
 
   mount(context: PieceMountContext) {
-    const { stage, getTopInset, announce, prefersReducedMotion } = context;
+    const { stage, getTopInset, prefersReducedMotion } = context;
 
     const canvas = document.createElement('canvas');
     canvas.className = 'stage-canvas';
     canvas.id = 'cleave-canvas';
-    canvas.setAttribute('aria-label', 'Cleave luminous fluted-glass block study');
+    canvas.setAttribute('aria-label', 'Cleave living light-field block study');
 
     const anchorLayer = document.createElement('div');
     anchorLayer.className = 'anchor-layer';
@@ -125,6 +90,13 @@ export const cleavePiece: PieceDefinition = {
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       throw new Error('2D canvas context unavailable.');
+    }
+
+    // Offscreen shared living gradient field (1/3 resolution upscaled smoothly for velvety gradients)
+    const fieldCanvas = document.createElement('canvas');
+    const fieldCtx = fieldCanvas.getContext('2d');
+    if (!fieldCtx) {
+      throw new Error('Offscreen 2D canvas context unavailable.');
     }
 
     const getBounds = () => stage.getBoundingClientRect();
@@ -141,7 +113,6 @@ export const cleavePiece: PieceDefinition = {
     let glassMidRgb = parseCssColor(physics.palette.glassMid);
     let glassLightRgb = parseCssColor(physics.palette.glassLight);
     let toneRgbs = physics.palette.tones.map(parseCssColor);
-    let flutePattern = buildFlutePattern(ctx, glassLightRgb, groundRgb);
 
     function syncPaletteRgb(): void {
       groundRgb = parseCssColor(physics.palette.ground);
@@ -149,14 +120,10 @@ export const cleavePiece: PieceDefinition = {
       glassMidRgb = parseCssColor(physics.palette.glassMid);
       glassLightRgb = parseCssColor(physics.palette.glassLight);
       toneRgbs = physics.palette.tones.map(parseCssColor);
-      if (ctx) {
-        flutePattern = buildFlutePattern(ctx, glassLightRgb, groundRgb);
-      }
     }
 
     const sessions = new Map<number, PointerSession>();
     const handleButtons = new Map<number, HTMLButtonElement>();
-    const bladeTrail: BladePoint[] = [];
     let dpr = getDpr();
     let rafId = 0;
     let running = false;
@@ -166,139 +133,113 @@ export const cleavePiece: PieceDefinition = {
       dpr = getDpr();
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
+      fieldCanvas.width = Math.max(120, Math.round(w / 3));
+      fieldCanvas.height = Math.max(90, Math.round(h / 3));
     }
 
-    function drawGlassBlock(
-      c: CanvasRenderingContext2D,
-      b: CleaveBlock,
-      x: number,
-      y: number,
-      drawW: number,
-      drawH: number,
-      r: number,
-      isHeld: boolean,
-    ): void {
-      const prevRgb = toneRgbs[b.prevToneIndex % toneRgbs.length] ?? toneRgbs[0];
-      const nextRgb = toneRgbs[b.toneIndex % toneRgbs.length] ?? toneRgbs[0];
-      const coreRgb = mixRgbObj(prevRgb, nextRgb, easeInOutQuad(b.toneBlend));
+    /** Paint ONE continuous living architectural gradient shared across the entire canvas */
+    function renderSharedLightField(): void {
+      if (!fieldCtx) return;
+      const fw = fieldCanvas.width;
+      const fh = fieldCanvas.height;
+      const sx = fw / Math.max(1, physics.width);
+      const sy = fh / Math.max(1, physics.height);
 
-      // Subtle darkroom elevation behind held glass block
-      if (isHeld) {
-        c.save();
-        c.shadowColor = rgbaOf(groundRgb, 0.72);
-        c.shadowBlur = 24;
-        c.shadowOffsetX = 0;
-        c.shadowOffsetY = 10;
-        c.fillStyle = rgbaOf(glassDarkRgb, 0.95);
-        c.beginPath();
-        c.roundRect(x, y, drawW, drawH, r);
-        c.fill();
-        c.restore();
-      }
+      fieldCtx.setTransform(1, 0, 0, 1, 0, 0);
 
-      c.save();
-      c.beginPath();
-      c.roundRect(x, y, drawW, drawH, r);
-      c.clip();
-
-      // A. Architectural backlit glass veil: deep nocturnal top -> cool mist -> luminous alabaster base
-      const tiltX = b.lightX * drawW * 0.22;
-      const bodyGrad = c.createLinearGradient(
-        x + drawW * 0.5 - tiltX,
-        y,
-        x + drawW * 0.5 + tiltX,
-        y + drawH,
+      // 1. Base nocturnal pavilion sky: deep midnight top -> misty slate -> backlit alabaster lower horizon
+      const centerOffsetNorm = (physics.packCenterX / Math.max(1, physics.width) - 0.5) * 0.45;
+      const skyGrad = fieldCtx.createLinearGradient(
+        fw * (0.5 - centerOffsetNorm),
+        0,
+        fw * (0.5 + centerOffsetNorm),
+        fh,
       );
-      bodyGrad.addColorStop(0, rgbaOf(glassDarkRgb, 1));
-      bodyGrad.addColorStop(0.24, rgbaOf(glassMidRgb, 0.96));
-      bodyGrad.addColorStop(0.72, rgbaOf(mixRgbObj(glassMidRgb, glassLightRgb, 0.68), 0.96));
-      bodyGrad.addColorStop(0.92, rgbaOf(mixRgbObj(glassMidRgb, glassLightRgb, 0.9), 0.98));
-      bodyGrad.addColorStop(1, rgbaOf(glassLightRgb, 1));
-      c.fillStyle = bodyGrad;
-      c.fillRect(x, y, drawW, drawH);
+      skyGrad.addColorStop(0, rgbaOf(glassDarkRgb, 1));
+      skyGrad.addColorStop(0.24, rgbaOf(glassMidRgb, 0.96));
+      skyGrad.addColorStop(0.72, rgbaOf(mixRgbObj(glassMidRgb, glassLightRgb, 0.66), 0.98));
+      skyGrad.addColorStop(0.92, rgbaOf(mixRgbObj(glassMidRgb, glassLightRgb, 0.9), 1));
+      skyGrad.addColorStop(1, rgbaOf(glassLightRgb, 1));
+      fieldCtx.fillStyle = skyGrad;
+      fieldCtx.fillRect(0, 0, fw, fh);
 
-      // B. Luminous frosted side flanks (echoing translucent alabaster pavilion edges)
-      const leftBoost = Math.max(0.28, Math.min(0.76, 0.52 - b.lightX * 0.28));
-      const rightBoost = Math.max(0.28, Math.min(0.76, 0.52 + b.lightX * 0.28));
-      const flankGrad = c.createLinearGradient(x, y, x + drawW, y);
-      flankGrad.addColorStop(0, rgbaOf(glassLightRgb, leftBoost));
-      flankGrad.addColorStop(0.24, rgbaOf(glassLightRgb, 0));
-      flankGrad.addColorStop(0.76, rgbaOf(glassLightRgb, 0));
-      flankGrad.addColorStop(1, rgbaOf(glassLightRgb, rightBoost));
-      c.fillStyle = flankGrad;
-      c.fillRect(x, y, drawW, drawH);
+      // 2. Soft luminous frosted flanks framing the living cluster
+      const pMinX = physics.packMinX * sx;
+      const pMaxX = physics.packMaxX * sx;
+      const pSpanX = Math.max(24, pMaxX - pMinX);
+      const flankGrad = fieldCtx.createLinearGradient(pMinX, 0, pMaxX, 0);
+      flankGrad.addColorStop(0, rgbaOf(glassLightRgb, 0.64));
+      flankGrad.addColorStop(0.2, rgbaOf(glassLightRgb, 0.08));
+      flankGrad.addColorStop(0.5, rgbaOf(glassLightRgb, 0));
+      flankGrad.addColorStop(0.8, rgbaOf(glassLightRgb, 0.08));
+      flankGrad.addColorStop(1, rgbaOf(glassLightRgb, 0.64));
+      fieldCtx.fillStyle = flankGrad;
+      fieldCtx.fillRect(Math.max(0, pMinX - pSpanX * 0.25), 0, pSpanX * 1.5, fh);
 
-      // C. Moving diffused internal luminous core (soft elliptical radial gradient)
-      const coreX = x + drawW * (0.5 + b.lightX * 0.42);
-      const coreY = y + drawH * (0.54 + b.lightY * 0.36);
-      const radX = Math.max(18, drawW * 0.56);
-      const radY = Math.max(18, drawH * 0.58);
+      // 3. Living luminous cores drifting, stretching, and reacting to the moving slabs
+      const baseRef = Math.min(fw, fh);
+      for (const node of physics.lightNodes) {
+        const prevRgb = toneRgbs[node.prevToneIndex % toneRgbs.length] ?? toneRgbs[0];
+        const nextRgb = toneRgbs[node.toneIndex % toneRgbs.length] ?? toneRgbs[0];
+        const rgb = mixRgbObj(prevRgb, nextRgb, easeInOutQuad(node.toneBlend));
 
-      c.save();
-      c.translate(coreX, coreY);
-      c.scale(radX, radY);
-      const coreGrad = c.createRadialGradient(0, 0, 0.02, 0, 0, 1);
-      coreGrad.addColorStop(0, rgbaOf(coreRgb, 0.94));
-      coreGrad.addColorStop(0.42, rgbaOf(coreRgb, 0.68));
-      coreGrad.addColorStop(0.78, rgbaOf(coreRgb, 0.22));
-      coreGrad.addColorStop(1, rgbaOf(coreRgb, 0));
-      c.fillStyle = coreGrad;
-      c.fillRect(-1, -1, 2, 2);
-      c.restore();
+        const nx = node.x * sx;
+        const ny = node.y * sy;
+        const speed = Math.hypot(node.vx, node.vy);
+        const stretch = 1 + Math.min(0.45, speed / 700);
+        const rad = Math.max(28, baseRef * node.radiusScale);
 
-      // D. Wall-impact directional light splash washing inward from the struck edge
-      if (b.wallPulse > 0.005 && b.wallHitSide !== 0) {
-        const pAlpha = b.wallPulse * 0.82;
-        const splashRgb = mixRgbObj(coreRgb, glassLightRgb, 0.55);
-        let wg: CanvasGradient;
-        if (b.wallHitSide === 1) {
-          wg = c.createLinearGradient(x, y, x + drawW * 0.55, y);
-        } else if (b.wallHitSide === 2) {
-          wg = c.createLinearGradient(x + drawW, y, x + drawW * 0.45, y);
-        } else if (b.wallHitSide === 3) {
-          wg = c.createLinearGradient(x, y, x, y + drawH * 0.55);
-        } else {
-          wg = c.createLinearGradient(x, y + drawH, x, y + drawH * 0.45);
+        fieldCtx.save();
+        fieldCtx.translate(nx, ny);
+        if (speed > 8) {
+          fieldCtx.rotate(Math.atan2(node.vy, node.vx));
         }
-        wg.addColorStop(0, rgbaOf(glassLightRgb, pAlpha));
-        wg.addColorStop(0.35, rgbaOf(splashRgb, pAlpha * 0.65));
-        wg.addColorStop(1, rgbaOf(coreRgb, 0));
-        c.fillStyle = wg;
-        c.fillRect(x, y, drawW, drawH);
+        fieldCtx.scale(rad * stretch, rad / Math.sqrt(stretch));
+        const g = fieldCtx.createRadialGradient(0, 0, 0.02, 0, 0, 1);
+        g.addColorStop(0, rgbaOf(rgb, node.alpha));
+        g.addColorStop(0.42, rgbaOf(rgb, node.alpha * 0.64));
+        g.addColorStop(0.76, rgbaOf(rgb, node.alpha * 0.2));
+        g.addColorStop(1, rgbaOf(rgb, 0));
+        fieldCtx.fillStyle = g;
+        fieldCtx.fillRect(-1, -1, 2, 2);
+        fieldCtx.restore();
       }
 
-      // E. Fine vertical fluted-glass architectural ribs
-      if (flutePattern) {
-        c.save();
-        c.translate(Math.round(x), Math.round(y));
-        c.fillStyle = flutePattern;
-        c.fillRect(0, 0, drawW + 4, drawH + 4);
-        c.restore();
+      // 4. Wall-impact luminous blooms washing seamlessly across the shared field
+      for (const bloom of physics.blooms) {
+        const toneRgb = toneRgbs[bloom.toneIndex % toneRgbs.length] ?? glassLightRgb;
+        const fade = Math.pow(1 - bloom.progress, 1.5) * bloom.strength;
+        const bx = bloom.x * sx;
+        const by = bloom.y * sy;
+        const br = Math.max(16, bloom.radius * ((sx + sy) * 0.5));
+
+        fieldCtx.save();
+        fieldCtx.translate(bx, by);
+        fieldCtx.scale(br, br);
+        const bg = fieldCtx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
+        bg.addColorStop(0, rgbaOf(glassLightRgb, fade * 0.72));
+        bg.addColorStop(0.38, rgbaOf(mixRgbObj(toneRgb, glassLightRgb, 0.3), fade * 0.58));
+        bg.addColorStop(0.78, rgbaOf(toneRgb, fade * 0.2));
+        bg.addColorStop(1, rgbaOf(toneRgb, 0));
+        fieldCtx.fillStyle = bg;
+        fieldCtx.fillRect(-1, -1, 2, 2);
+        fieldCtx.restore();
       }
-
-      c.restore();
-
-      // F. Crisp frosted architectural edge rim
-      const rimAlpha = isHeld ? 0.52 : 0.24 + b.wallPulse * 0.36;
-      c.save();
-      c.strokeStyle = rgbaOf(glassLightRgb, rimAlpha);
-      c.lineWidth = 1;
-      c.beginPath();
-      c.roundRect(x + 0.5, y + 0.5, Math.max(1, drawW - 1), Math.max(1, drawH - 1), r);
-      c.stroke();
-      c.restore();
     }
 
     function draw(): void {
       if (!ctx) return;
+
+      renderSharedLightField();
+
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = physics.palette.ground;
       ctx.fillRect(0, 0, physics.width, physics.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
 
-      const preview = physics.fusePreview;
-      const easedPull = preview && !physics.reducedMotion ? easeInOutQuad(preview.progress) : 0;
-
-      // 1. Draw non-held fluted glass slabs first, then held slabs elevated on top
+      // Draw non-held slabs first, then held slabs elevated on top;
+      // every slab clips into the SAME continuous shared gradient canvas
       for (let pass = 0; pass < 2; pass++) {
         for (const b of physics.blocks) {
           const isHeld = b.heldByPointer !== null;
@@ -306,52 +247,42 @@ export const cleavePiece: PieceDefinition = {
             continue;
           }
 
-          let visualDx = 0;
-          let visualDy = 0;
-          let holdCompression = 1;
-          if (preview && easedPull > 0) {
-            if (b.id === preview.partnerId) {
-              const shift = physics.gap * 0.72 * easedPull;
-              visualDx = preview.dirX * shift;
-              visualDy = preview.dirY * shift;
-            } else if (b.id === preview.heldId) {
-              const shift = physics.gap * 0.28 * easedPull;
-              visualDx = -preview.dirX * shift;
-              visualDy = -preview.dirY * shift;
-              holdCompression = 1 - 0.012 * easedPull;
-            }
+          const drawW = Math.max(8, b.w * b.pop);
+          const drawH = Math.max(8, b.h * b.pop);
+          const x = b.x - drawW * 0.5;
+          const y = b.y - drawH * 0.5;
+          const r = Math.min(3, Math.min(drawW, drawH) * 0.14);
+
+          if (isHeld) {
+            ctx.save();
+            ctx.shadowColor = rgbaOf(groundRgb, 0.78);
+            ctx.shadowBlur = 28;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 12;
+            ctx.fillStyle = rgbaOf(glassDarkRgb, 0.96);
+            ctx.beginPath();
+            ctx.roundRect(x, y, drawW, drawH, r);
+            ctx.fill();
+            ctx.restore();
           }
 
-          const sx = b.pop * b.deform * holdCompression;
-          const sy = (b.pop / b.deform) * holdCompression;
-          const drawW = Math.max(6, b.w * sx);
-          const drawH = Math.max(6, b.h * sy);
-          const x = b.x + visualDx - drawW * 0.5;
-          const y = b.y + visualDy - drawH * 0.5;
-          const r = Math.min(3, Math.min(drawW, drawH) * 0.16);
-
-          drawGlassBlock(ctx, b, x, y, drawW, drawH, r, isHeld);
-        }
-      }
-
-      // 2. Razor-thin luminous alabaster blade trail during swipe-to-slice
-      if (bladeTrail.length >= 2 && !physics.reducedMotion) {
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        for (let i = 1; i < bladeTrail.length; i++) {
-          const p0 = bladeTrail[i - 1];
-          const p1 = bladeTrail[i];
-          const life = Math.min(p0.life, p1.life);
-          if (life <= 0.01) continue;
-          ctx.strokeStyle = rgbaOf(glassLightRgb, life * 0.72);
-          ctx.lineWidth = 0.8 + life * 1.8;
+          // Reveal the living shared gradient canvas cleanly through this heavy slab
+          ctx.save();
           ctx.beginPath();
-          ctx.moveTo(p0.x, p0.y);
-          ctx.lineTo(p1.x, p1.y);
+          ctx.roundRect(x, y, drawW, drawH, r);
+          ctx.clip();
+          ctx.drawImage(fieldCanvas, 0, 0, physics.width, physics.height);
+          ctx.restore();
+
+          // Whisper-thin frosted catchlight edge defining the slab silhouette
+          ctx.save();
+          ctx.strokeStyle = rgbaOf(glassLightRgb, isHeld ? 0.36 : 0.15);
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(x + 0.5, y + 0.5, Math.max(1, drawW - 1), Math.max(1, drawH - 1), r);
           ctx.stroke();
+          ctx.restore();
         }
-        ctx.restore();
       }
     }
 
@@ -373,50 +304,29 @@ export const cleavePiece: PieceDefinition = {
           btn.dataset.blockId = String(b.id);
 
           btn.addEventListener('keydown', (event: KeyboardEvent) => {
-            physics.cancelOpeningCleave();
             const target = physics.blocks.find((item) => item.id === b.id);
             if (!target) return;
 
-            if (event.key === 'Enter' || event.code === 'Space') {
-              event.preventDefault();
-              if (event.shiftKey) {
-                const merged = physics.fuseWithNearestNeighbor(target);
-                if (merged) {
-                  syncHandles();
-                  handleButtons.get(merged.id)?.focus();
-                  ensureRunning();
-                  announce('Fused two blocks');
-                }
-              } else if (physics.cleaveBlock(target, target.x, target.y)) {
-                syncHandles();
-                const newest = physics.blocks[physics.blocks.length - 2];
-                if (newest) handleButtons.get(newest.id)?.focus();
-                ensureRunning();
-                announce('Split block');
-              }
-              return;
-            }
-
-            const step = event.shiftKey ? 78 : 34;
+            const step = event.shiftKey ? 52 : 26;
             let moved = false;
             if (event.key === 'ArrowLeft') {
-              target.vx -= step * 12;
+              target.vx -= step * 10;
               moved = true;
             } else if (event.key === 'ArrowRight') {
-              target.vx += step * 12;
+              target.vx += step * 10;
               moved = true;
             } else if (event.key === 'ArrowUp') {
-              target.vy -= step * 12;
+              target.vy -= step * 10;
               moved = true;
             } else if (event.key === 'ArrowDown') {
-              target.vy += step * 12;
+              target.vy += step * 10;
               moved = true;
             }
 
             if (moved) {
               event.preventDefault();
               physics.modified = true;
-              physics.wake(1.6);
+              physics.wake(2.0);
               ensureRunning();
             }
           });
@@ -429,7 +339,7 @@ export const cleavePiece: PieceDefinition = {
           anchorLayer.appendChild(btn);
         }
 
-        const label = `Block ${i + 1} of ${ordered.length}, ${Math.round(b.w)} by ${Math.round(b.h)} pixels`;
+        const label = `Slab ${i + 1} of ${ordered.length}, ${Math.round(b.w)} by ${Math.round(b.h)} pixels`;
         if (btn.getAttribute('aria-label') !== label) {
           btn.setAttribute('aria-label', label);
         }
@@ -453,45 +363,16 @@ export const cleavePiece: PieceDefinition = {
       rafId = window.requestAnimationFrame(tick);
     }
 
-    function updateActiveFusePreview(now: number): void {
-      let updated = false;
-      for (const s of sessions.values()) {
-        if (s.block && !s.fusedDuringHold && s.travel < 7) {
-          const heldMs = now - s.downTime;
-          if (heldMs > FUSE_PREVIEW_START_MS) {
-            const p = (heldMs - FUSE_PREVIEW_START_MS) / (FUSE_HOLD_MS - FUSE_PREVIEW_START_MS);
-            physics.updateFusePreview(s.block, p);
-            updated = true;
-            break;
-          }
-        }
-      }
-      if (!updated && physics.fusePreview !== null) {
-        physics.clearFusePreview();
-      }
-    }
-
-    function stepBladeTrail(dt: number): void {
-      for (let i = bladeTrail.length - 1; i >= 0; i--) {
-        bladeTrail[i].life -= dt * 4.4;
-        if (bladeTrail[i].life <= 0) {
-          bladeTrail.splice(i, 1);
-        }
-      }
-    }
-
     function tick(now: number): void {
-      const dt = Math.min(0.032, Math.max(0.002, (now - lastTime) / 1000));
+      const dt = (now - lastTime) / 1000;
       lastTime = now;
 
       physics.reducedMotion = prefersReducedMotion();
-      updateActiveFusePreview(now);
-      stepBladeTrail(dt);
       physics.step(dt);
       draw();
       syncHandles();
 
-      if (physics.isAwake() || sessions.size > 0 || bladeTrail.length > 0) {
+      if (physics.isAwake() || sessions.size > 0) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         running = false;
@@ -521,8 +402,6 @@ export const cleavePiece: PieceDefinition = {
         return;
       }
 
-      physics.cancelOpeningCleave();
-
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
       const py = event.clientY - bounds.top;
@@ -540,18 +419,12 @@ export const cleavePiece: PieceDefinition = {
         block: null,
         offsetX: 0,
         offsetY: 0,
-        startX: px,
-        startY: py,
         lastX: px,
         lastY: py,
         vx: 0,
         vy: 0,
         travel: 0,
-        downTime: now,
         lastMoveTime: now,
-        holdTimer: 0,
-        fusedDuringHold: false,
-        slicedIds: new Set<number>(),
         samples: [{ x: px, y: py, t: now }],
       };
 
@@ -560,30 +433,11 @@ export const cleavePiece: PieceDefinition = {
         session.block = hit;
         session.offsetX = hit.x - px;
         session.offsetY = hit.y - py;
-
-        session.holdTimer = window.setTimeout(() => {
-          if (session.travel < 7 && session.block) {
-            const merged = physics.fuseWithNearestNeighbor(session.block);
-            if (merged) {
-              session.block = merged;
-              session.offsetX = merged.x - session.lastX;
-              session.offsetY = merged.y - session.lastY;
-              merged.heldTargetX = merged.x;
-              merged.heldTargetY = merged.y;
-              session.fusedDuringHold = true;
-              announce('Fused two blocks');
-              ensureRunning();
-            }
-          }
-        }, FUSE_HOLD_MS);
-      } else {
-        bladeTrail.length = 0;
-        bladeTrail.push({ x: px, y: py, life: 1 });
       }
 
       sessions.set(event.pointerId, session);
       updateCursor(event.clientX, event.clientY);
-      physics.wake(1.4);
+      physics.wake(1.8);
       ensureRunning();
     }
 
@@ -603,11 +457,6 @@ export const cleavePiece: PieceDefinition = {
       const dx = px - session.lastX;
       const dy = py - session.lastY;
       session.travel += Math.hypot(dx, dy);
-
-      if (session.travel >= 7) {
-        window.clearTimeout(session.holdTimer);
-        physics.clearFusePreview();
-      }
 
       session.samples.push({ x: px, y: py, t: now });
       while (session.samples.length > 10 || (session.samples.length > 2 && now - session.samples[0].t > 75)) {
@@ -631,22 +480,7 @@ export const cleavePiece: PieceDefinition = {
           session.vy,
         );
       } else if (session.travel >= 4) {
-        bladeTrail.push({ x: px, y: py, life: 1 });
-        if (bladeTrail.length > 28) {
-          bladeTrail.shift();
-        }
-        const sliced = physics.sliceSegment(
-          session.lastX,
-          session.lastY,
-          px,
-          py,
-          session.slicedIds,
-        );
-        if (sliced > 0) {
-          announce(sliced > 1 ? `Sliced ${sliced} blocks` : 'Split block');
-        } else {
-          physics.plow(px, py, session.vx, session.vy);
-        }
+        physics.plow(px, py, session.vx, session.vy);
       }
 
       session.lastX = px;
@@ -658,26 +492,17 @@ export const cleavePiece: PieceDefinition = {
     function finishPointer(event: PointerEvent, cancelled: boolean): void {
       const session = sessions.get(event.pointerId);
       if (!session) return;
-      window.clearTimeout(session.holdTimer);
       sessions.delete(event.pointerId);
-      physics.clearFusePreview();
 
       const now = performance.now();
-      const elapsed = now - session.downTime;
       const idleMs = now - session.lastMoveTime;
 
       if (session.block) {
         const block = session.block;
 
-        if (!cancelled && !session.fusedDuringHold && session.travel < 7 && elapsed < 300) {
-          physics.releaseBlock(block, 0, 0);
-          if (physics.cleaveBlock(block, session.startX, session.startY)) {
-            announce('Split block');
-          }
-        } else if (idleMs > 125 || cancelled) {
+        if (idleMs > 125 || cancelled) {
           physics.releaseBlock(block, 0, 0);
         } else {
-          // Compute true release velocity from the recent 75ms sliding window (wind-up proof)
           let rawVx = session.vx;
           let rawVy = session.vy;
           if (session.samples.length >= 2) {
@@ -693,11 +518,12 @@ export const cleavePiece: PieceDefinition = {
               rawVy = (latest.y - anchor.y) / spanSec;
             }
           }
-          let vx = rawVx * 1.18;
-          let vy = rawVy * 1.18;
+          // Deliberate, weighty throw speed preserving exact angle
+          let vx = rawVx * 0.92;
+          let vy = rawVy * 0.92;
           const speed = Math.hypot(vx, vy);
-          if (speed > 1850) {
-            const scale = 1850 / speed;
+          if (speed > 1280) {
+            const scale = 1280 / speed;
             vx *= scale;
             vy *= scale;
           }
@@ -705,7 +531,7 @@ export const cleavePiece: PieceDefinition = {
         }
       }
 
-      physics.wake(1.8);
+      physics.wake(2.2);
       ensureRunning();
       updateCursor(event.clientX, event.clientY);
     }
@@ -716,24 +542,11 @@ export const cleavePiece: PieceDefinition = {
       }
     }
 
-    function onWheel(): void {
-      physics.cancelOpeningCleave();
-    }
-
-    function onWindowKeyDown(event: KeyboardEvent): void {
-      if (event.metaKey || event.ctrlKey || event.altKey) {
-        return;
-      }
-      physics.cancelOpeningCleave();
-    }
-
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', (e) => finishPointer(e, false));
     canvas.addEventListener('pointercancel', (e) => finishPointer(e, true));
     canvas.addEventListener('pointerleave', onPointerLeave);
-    canvas.addEventListener('wheel', onWheel, { passive: true });
-    window.addEventListener('keydown', onWindowKeyDown);
 
     const resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -755,11 +568,7 @@ export const cleavePiece: PieceDefinition = {
 
     return {
       reset() {
-        for (const s of sessions.values()) {
-          window.clearTimeout(s.holdTimer);
-        }
         sessions.clear();
-        bladeTrail.length = 0;
         delete canvas.dataset.cursor;
         physics.reducedMotion = prefersReducedMotion();
         physics.reset();
@@ -771,10 +580,6 @@ export const cleavePiece: PieceDefinition = {
 
       destroy() {
         window.cancelAnimationFrame(rafId);
-        for (const s of sessions.values()) {
-          window.clearTimeout(s.holdTimer);
-        }
-        window.removeEventListener('keydown', onWindowKeyDown);
         resizeObserver.disconnect();
         canvas.remove();
         anchorLayer.remove();
