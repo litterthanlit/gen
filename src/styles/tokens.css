@@ -60,14 +60,34 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --press-scale: 0.98;
 
-  /* Piece 01 · Cleave palette (warm cotton-rag stone & architectural pigments) */
-  --cleave-ground: #f4f1ec;
-  --cleave-ink: #141210;
-  --cleave-stone: #ded8ce;
-  --cleave-vermilion: #d63627;
-  --cleave-ochre: #e8961e;
-  --cleave-cobalt: #1d5bbf;
-  --cleave-jade: #16857a;
+  /* Piece 01 · Cleave palette (Turrell Ganzfeld fluid colour fields) */
+  --cleave-ground: #090814;
+  --cleave-rim: #fff5fb;
+
+  /* Mood 0 · Electric Violet -> Orchid Magenta -> Warm Peach (reference 1) */
+  --cleave-m0-outer: #4c32eb;
+  --cleave-m0-mid: #d948ff;
+  --cleave-m0-inner: #ff9e8a;
+
+  /* Mood 1 · Warm Coral -> Luminous Violet -> Electric Ultramarine (reference 2) */
+  --cleave-m1-outer: #f58572;
+  --cleave-m1-mid: #7d36ff;
+  --cleave-m1-inner: #3429f0;
+
+  /* Mood 2 · Electric Cobalt -> Cerulean Glow -> Solar Peach */
+  --cleave-m2-outer: #2044e8;
+  --cleave-m2-mid: #3ec8ff;
+  --cleave-m2-inner: #ff9c73;
+
+  /* Mood 3 · Warm Tangerine -> Hot Rose -> Deep Indigo */
+  --cleave-m3-outer: #ff7e52;
+  --cleave-m3-mid: #f23d9c;
+  --cleave-m3-inner: #3c26e0;
+
+  /* Mood 4 · Deep Iris -> Luminous Aqua -> Warm Apricot */
+  --cleave-m4-outer: #3c2ae0;
+  --cleave-m4-mid: #28d9c0;
+  --cleave-m4-inner: #ffb38a;
 
   /* Piece 02 · Accordion palette (darkroom carbon mortar & matte slabs) */
   --accordion-ground: #0a0908;

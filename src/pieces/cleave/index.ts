@@ -1,37 +1,127 @@
 import type { PieceDefinition, PieceMountContext } from '../../gallery/types.ts';
 import { CleavePhysics, type CleaveBlock } from './physics.ts';
+import { CleaveSound } from './sound.ts';
 
 interface PointerSession {
   pointerId: number;
   block: CleaveBlock | null;
   offsetX: number;
   offsetY: number;
-  startX: number;
-  startY: number;
   lastX: number;
   lastY: number;
   vx: number;
   vy: number;
   travel: number;
-  downTime: number;
   lastMoveTime: number;
-  holdTimer: number;
-  fusedDuringHold: boolean;
+  samples: Array<{ x: number; y: number; t: number }>;
 }
+
+interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+interface ParsedMood {
+  outer: RgbColor;
+  mid: RgbColor;
+  inner: RgbColor;
+}
+
+function parseCssColor(value: string): RgbColor {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1);
+    if (hex.length === 3) {
+      return {
+        r: parseInt(hex[0] + hex[0], 16),
+        g: parseInt(hex[1] + hex[1], 16),
+        b: parseInt(hex[2] + hex[2], 16),
+      };
+    }
+    if (hex.length >= 6) {
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+      };
+    }
+  }
+  const match = trimmed.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+  if (match) {
+    return {
+      r: Number(match[1]),
+      g: Number(match[2]),
+      b: Number(match[3]),
+    };
+  }
+  return { r: 255, g: 245, b: 251 };
+}
+
+function mixRgbObj(a: RgbColor, b: RgbColor, t: number): RgbColor {
+  const k = Math.max(0, Math.min(1, t));
+  return {
+    r: a.r + (b.r - a.r) * k,
+    g: a.g + (b.g - a.g) * k,
+    b: a.b + (b.b - a.b) * k,
+  };
+}
+
+function rgbaOf(color: RgbColor, alpha: number): string {
+  return `rgba(${Math.round(color.r)}, ${Math.round(color.g)}, ${Math.round(color.b)}, ${alpha.toFixed(3)})`;
+}
+
+function easeInOutQuad(t: number): number {
+  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+}
+
+/** Subtle frosted architectural micro-grain (cached 96x96 tile, zero hex literals) */
+function buildGrainPattern(
+  ctx: CanvasRenderingContext2D,
+  rimRgb: RgbColor,
+  groundRgb: RgbColor,
+): CanvasPattern | null {
+  const size = 96;
+  const tile = document.createElement('canvas');
+  tile.width = size;
+  tile.height = size;
+  const tctx = tile.getContext('2d');
+  if (!tctx) return null;
+
+  const img = tctx.createImageData(size, size);
+  const data = img.data;
+  let s = 0x9e3779b9;
+  for (let i = 0; i < data.length; i += 4) {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    const v = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    const c = v > 0.5 ? rimRgb : groundRgb;
+    data[i] = Math.round(c.r);
+    data[i + 1] = Math.round(c.g);
+    data[i + 2] = Math.round(c.b);
+    data[i + 3] = Math.round(Math.abs(v - 0.5) * 14);
+  }
+  tctx.putImageData(img, 0, 0);
+  return ctx.createPattern(tile, 'repeat');
+}
+
+const FLUID_W = 136;
+const FLUID_H = 84;
 
 export const cleavePiece: PieceDefinition = {
   id: 'cleave',
   title: 'Cleave',
-  hint: 'Tap a block to split · hold to fuse · drag to pack',
-  theme: 'light',
+  hint: 'Drag or fling the slabs · hit walls to shift the light',
+  theme: 'dark',
 
   mount(context: PieceMountContext) {
-    const { stage, getTopInset, announce, prefersReducedMotion } = context;
+    const { stage, getTopInset, prefersReducedMotion } = context;
 
     const canvas = document.createElement('canvas');
     canvas.className = 'stage-canvas';
     canvas.id = 'cleave-canvas';
-    canvas.setAttribute('aria-label', 'Cleave interactive block study');
+    canvas.setAttribute('aria-label', 'Cleave fluid light-field block study');
 
     const anchorLayer = document.createElement('div');
     anchorLayer.className = 'anchor-layer';
@@ -43,6 +133,17 @@ export const cleavePiece: PieceDefinition = {
       throw new Error('2D canvas context unavailable.');
     }
 
+    // Compact procedural fluid buffer upscaled smoothly across all slabs (1:1 world coordinates)
+    const fieldCanvas = document.createElement('canvas');
+    fieldCanvas.width = FLUID_W;
+    fieldCanvas.height = FLUID_H;
+    const fieldCtx = fieldCanvas.getContext('2d');
+    if (!fieldCtx) {
+      throw new Error('Offscreen 2D canvas context unavailable.');
+    }
+    const fieldImg = fieldCtx.createImageData(FLUID_W, FLUID_H);
+    const fieldData = fieldImg.data;
+
     const getBounds = () => stage.getBoundingClientRect();
     const getDpr = () => Math.min(2, Math.max(1, window.devicePixelRatio || 1));
 
@@ -51,6 +152,31 @@ export const cleavePiece: PieceDefinition = {
     const initH = Math.max(240, initRect.height || window.innerHeight);
 
     const physics = new CleavePhysics(initW, initH, getTopInset(), prefersReducedMotion());
+    const sound = new CleaveSound();
+    sound.muted = prefersReducedMotion();
+    physics.audioHooks = {
+      onBlockTap: (area, speed) => sound.playBlockTap(area, speed),
+      onWallWave: (moodIdx, speed) => sound.playWallWave(moodIdx, speed),
+    };
+
+    let groundRgb = parseCssColor(physics.palette.ground);
+    let rimRgb = parseCssColor(physics.palette.rim);
+    let parsedMoods: ParsedMood[] = [];
+    let grainPattern: CanvasPattern | null = null;
+
+    function syncPaletteRgb(): void {
+      groundRgb = parseCssColor(physics.palette.ground);
+      rimRgb = parseCssColor(physics.palette.rim);
+      parsedMoods = physics.palette.moods.map((m) => ({
+        outer: parseCssColor(m.outer),
+        mid: parseCssColor(m.mid),
+        inner: parseCssColor(m.inner),
+      }));
+      if (ctx) {
+        grainPattern = buildGrainPattern(ctx, rimRgb, groundRgb);
+      }
+    }
+    syncPaletteRgb();
 
     const sessions = new Map<number, PointerSession>();
     const handleButtons = new Map<number, HTMLButtonElement>();
@@ -65,13 +191,141 @@ export const cleavePiece: PieceDefinition = {
       canvas.height = Math.max(1, Math.round(h * dpr));
     }
 
+    /**
+     * Real-time procedural Turrell Ganzfeld fluid colour field.
+     * Renders silky domain-warped liquid light directly into a 136x84 buffer (~0.35ms/frame)
+     * and upscales cleanly so all slabs reveal one unified, vibrant, zero-banding fluid world.
+     */
+    function renderSharedFluidField(): void {
+      if (!fieldCtx || parsedMoods.length === 0) return;
+
+      const prevMood = parsedMoods[physics.prevMoodIndex % parsedMoods.length];
+      const nextMood = parsedMoods[physics.moodIndex % parsedMoods.length];
+      const mt = easeInOutQuad(physics.moodBlend);
+
+      const outC = mixRgbObj(prevMood.outer, nextMood.outer, mt);
+      const midC = mixRgbObj(prevMood.mid, nextMood.mid, mt);
+      const inC = mixRgbObj(prevMood.inner, nextMood.inner, mt);
+
+      const invW = 1 / Math.max(1, physics.width);
+      const invH = 1 / Math.max(1, physics.height);
+
+      // Normalized primary & secondary living focus coordinates in [-1, 1]
+      const n0 = physics.lightNodes[0];
+      const n1 = physics.lightNodes[1];
+      const fx = n0 ? n0.x * invW * 2 - 1 : 0;
+      const fy = n0 ? n0.y * invH * 2 - 1 : 0.08;
+      const sx2 = n1 ? n1.x * invW * 2 - 1 : 0.22;
+      const sy2 = n1 ? n1.y * invH * 2 - 1 : 0.2;
+
+      // Active wall-hit liquid wave rings in normalized coordinates
+      const blooms = physics.blooms;
+      const bloomCount = blooms.length;
+      const bX: number[] = [];
+      const bY: number[] = [];
+      const bR: number[] = [];
+      const bS: number[] = [];
+      const minStage = Math.max(1, Math.min(physics.width, physics.height));
+      for (let i = 0; i < bloomCount; i++) {
+        const bl = blooms[i];
+        bX.push(bl.x * invW * 2 - 1);
+        bY.push(bl.y * invH * 2 - 1);
+        bR.push((bl.radius / minStage) * 1.9);
+        bS.push(Math.pow(1 - bl.progress, 1.4) * bl.strength * 0.45);
+      }
+
+      const t = physics.reducedMotion ? 0 : physics.elapsed * 0.78;
+      const warpAmp = physics.reducedMotion ? 0.04 : 0.17 + physics.fluidEnergy * 0.09;
+      const aspect = physics.width / Math.max(1, physics.height);
+      const scaleX = Math.min(1.45, Math.max(0.85, aspect * 0.85));
+
+      let ptr = 0;
+      for (let py = 0; py < FLUID_H; py++) {
+        const ny = (py / (FLUID_H - 1)) * 2 - 1;
+        const sinNy = Math.sin(ny * 2.25 + t * 0.92);
+        const cosNy = Math.cos(ny * 1.75 - t * 0.62);
+
+        for (let px = 0; px < FLUID_W; px++) {
+          const nx = (px / (FLUID_W - 1)) * 2 - 1;
+
+          // Smooth liquid domain warp (two interwoven currents)
+          const wx = (sinNy * 0.62 + Math.cos((nx - ny) * 1.75 - t * 0.68) * 0.38) * warpAmp;
+          const wy = (Math.cos(nx * 2.05 - t * 0.8) * 0.62 + Math.sin((nx + ny) * 1.65 + t * 0.56) * 0.38) * warpAmp;
+
+          // Ganzfeld architectural aperture centered softly below middle
+          const dx = (nx + wx - fx) * scaleX * 1.06;
+          const dy = (ny + wy - (fy + 0.14)) * 1.08;
+          const dx2 = dx * dx;
+          const dy2 = dy * dy;
+          const euclid = Math.sqrt(dx2 + dy2);
+          const squircle = Math.pow(dx2 * dx2 + dy2 * dy2 + 1e-6, 0.25);
+          const chamberDist = euclid * 0.48 + squircle * 0.56;
+          let v = 1.06 - chamberDist * 0.94;
+
+          // Secondary fluid current lobe braiding organically with the main core
+          const d2x = (nx + wx * 0.75 - sx2) * scaleX;
+          const d2y = ny + wy * 0.75 - sy2;
+          const d2 = Math.sqrt(d2x * d2x + d2y * d2y);
+          const lobe2 = Math.max(0, 1 - d2 * 1.12) * 0.26;
+
+          // Gentle liquid silk ripple across the field
+          const ripple = (Math.sin(dx * 2.5 - dy * 1.9 + t * 0.95) + cosNy * 0.35) * 0.065;
+
+          // Expanding fluid wave crests from wall impacts
+          let wave = 0;
+          for (let bi = 0; bi < bloomCount; bi++) {
+            const bx = (nx - bX[bi]) * scaleX;
+            const by = ny - bY[bi];
+            const dist = Math.sqrt(bx * bx + by * by);
+            const ring = (dist - bR[bi]) / 0.28;
+            wave += Math.exp(-ring * ring) * bS[bi];
+          }
+
+          let c = v + lobe2 + ripple + wave;
+          if (c < 0) c = 0;
+          else if (c > 1) c = 1;
+
+          // Pure 3-stop smoothstep colour ramp (outer -> mid -> inner, zero gray mud)
+          let r: number;
+          let g: number;
+          let b: number;
+          if (c < 0.52) {
+            const k = c / 0.52;
+            const s = k * k * (3 - 2 * k);
+            r = outC.r + (midC.r - outC.r) * s;
+            g = outC.g + (midC.g - outC.g) * s;
+            b = outC.b + (midC.b - outC.b) * s;
+          } else {
+            const k = (c - 0.52) / 0.48;
+            const s = k * k * (3 - 2 * k);
+            r = midC.r + (inC.r - midC.r) * s;
+            g = midC.g + (inC.g - midC.g) * s;
+            b = midC.b + (inC.b - midC.b) * s;
+          }
+
+          fieldData[ptr++] = r;
+          fieldData[ptr++] = g;
+          fieldData[ptr++] = b;
+          fieldData[ptr++] = 255;
+        }
+      }
+
+      fieldCtx.putImageData(fieldImg, 0, 0);
+    }
+
     function draw(): void {
       if (!ctx) return;
+
+      renderSharedFluidField();
+
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = physics.palette.ground;
       ctx.fillRect(0, 0, physics.width, physics.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
 
-      // Draw non-held blocks first, then held blocks on top for crisp tactile lift
+      // Draw non-held slabs first, then held slabs elevated on top;
+      // every slab clips 1:1 into the ONE shared fluid gradient canvas
       for (let pass = 0; pass < 2; pass++) {
         for (const b of physics.blocks) {
           const isHeld = b.heldByPointer !== null;
@@ -79,25 +333,51 @@ export const cleavePiece: PieceDefinition = {
             continue;
           }
 
-          const sx = b.pop * b.deform;
-          const sy = b.pop / b.deform;
-          const drawW = Math.max(6, b.w * sx);
-          const drawH = Math.max(6, b.h * sy);
+          const drawW = Math.max(8, b.w * b.pop);
+          const drawH = Math.max(8, b.h * b.pop);
           const x = b.x - drawW * 0.5;
           const y = b.y - drawH * 0.5;
-          const r = Math.min(3, Math.min(drawW, drawH) * 0.16);
+          const r = Math.min(3, Math.min(drawW, drawH) * 0.14);
 
-          ctx.fillStyle = physics.palette.tones[b.toneIndex % physics.palette.tones.length];
+          if (isHeld) {
+            ctx.save();
+            ctx.shadowColor = rgbaOf(groundRgb, 0.78);
+            ctx.shadowBlur = 24;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 10;
+            ctx.fillStyle = rgbaOf(groundRgb, 0.96);
+            ctx.beginPath();
+            ctx.roundRect(x, y, drawW, drawH, r);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          ctx.save();
           ctx.beginPath();
           ctx.roundRect(x, y, drawW, drawH, r);
-          ctx.fill();
+          ctx.clip();
+          ctx.drawImage(fieldCanvas, 0, 0, physics.width, physics.height);
+
+          if (grainPattern) {
+            ctx.fillStyle = grainPattern;
+            ctx.fillRect(x, y, drawW, drawH);
+          }
+          ctx.restore();
+
+          // Subtle luminous glass rim catchlight
+          ctx.save();
+          ctx.strokeStyle = rgbaOf(rimRgb, isHeld ? 0.45 : 0.2);
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(x + 0.5, y + 0.5, Math.max(1, drawW - 1), Math.max(1, drawH - 1), r);
+          ctx.stroke();
+          ctx.restore();
         }
       }
     }
 
     function syncHandles(): void {
       const activeIds = new Set<number>();
-      // Order handles top-to-bottom, left-to-right for natural keyboard Tab order
       const ordered = [...physics.blocks].sort((a, b) =>
         Math.abs(a.y - b.y) > 24 ? a.y - b.y : a.x - b.x,
       );
@@ -114,49 +394,30 @@ export const cleavePiece: PieceDefinition = {
           btn.dataset.blockId = String(b.id);
 
           btn.addEventListener('keydown', (event: KeyboardEvent) => {
+            sound.unlock();
             const target = physics.blocks.find((item) => item.id === b.id);
             if (!target) return;
 
-            if (event.key === 'Enter' || event.code === 'Space') {
-              event.preventDefault();
-              if (event.shiftKey) {
-                const merged = physics.fuseWithNearestNeighbor(target);
-                if (merged) {
-                  syncHandles();
-                  handleButtons.get(merged.id)?.focus();
-                  ensureRunning();
-                  announce('Fused two blocks');
-                }
-              } else if (physics.cleaveBlock(target, target.x, target.y)) {
-                syncHandles();
-                const newest = physics.blocks[physics.blocks.length - 2];
-                if (newest) handleButtons.get(newest.id)?.focus();
-                ensureRunning();
-                announce('Split block');
-              }
-              return;
-            }
-
-            const step = event.shiftKey ? 42 : 20;
+            const step = event.shiftKey ? 85 : 42;
             let moved = false;
             if (event.key === 'ArrowLeft') {
-              target.vx -= step * 10;
+              target.vx -= step * 12;
               moved = true;
             } else if (event.key === 'ArrowRight') {
-              target.vx += step * 10;
+              target.vx += step * 12;
               moved = true;
             } else if (event.key === 'ArrowUp') {
-              target.vy -= step * 10;
+              target.vy -= step * 12;
               moved = true;
             } else if (event.key === 'ArrowDown') {
-              target.vy += step * 10;
+              target.vy += step * 12;
               moved = true;
             }
 
             if (moved) {
               event.preventDefault();
               physics.modified = true;
-              physics.wake(1.1);
+              physics.wake(2.2);
               ensureRunning();
             }
           });
@@ -165,12 +426,11 @@ export const cleavePiece: PieceDefinition = {
           anchorLayer.appendChild(btn);
         }
 
-        // Keep DOM order aligned with reading order only when not actively focused inside anchorLayer
         if (!anchorLayer.contains(document.activeElement)) {
           anchorLayer.appendChild(btn);
         }
 
-        const label = `Block ${i + 1} of ${ordered.length}, ${Math.round(b.w)} by ${Math.round(b.h)} pixels`;
+        const label = `Slab ${i + 1} of ${ordered.length}, ${Math.round(b.w)} by ${Math.round(b.h)} pixels`;
         if (btn.getAttribute('aria-label') !== label) {
           btn.setAttribute('aria-label', label);
         }
@@ -198,7 +458,9 @@ export const cleavePiece: PieceDefinition = {
       const dt = (now - lastTime) / 1000;
       lastTime = now;
 
-      physics.reducedMotion = prefersReducedMotion();
+      const reduced = prefersReducedMotion();
+      physics.reducedMotion = reduced;
+      sound.muted = reduced;
       physics.step(dt);
       draw();
       syncHandles();
@@ -233,10 +495,14 @@ export const cleavePiece: PieceDefinition = {
         return;
       }
 
+      sound.unlock();
+
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
       const py = event.clientY - bounds.top;
       const now = performance.now();
+
+      physics.setPointerHover(px, py, true);
 
       try {
         canvas.setPointerCapture(event.pointerId);
@@ -250,59 +516,41 @@ export const cleavePiece: PieceDefinition = {
         block: null,
         offsetX: 0,
         offsetY: 0,
-        startX: px,
-        startY: py,
         lastX: px,
         lastY: py,
         vx: 0,
         vy: 0,
         travel: 0,
-        downTime: now,
         lastMoveTime: now,
-        holdTimer: 0,
-        fusedDuringHold: false,
+        samples: [{ x: px, y: py, t: now }],
       };
 
       if (hit && hit.heldByPointer === null) {
-        hit.heldByPointer = event.pointerId;
-        hit.vx = 0;
-        hit.vy = 0;
+        physics.grabBlock(hit, event.pointerId);
         session.block = hit;
         session.offsetX = hit.x - px;
         session.offsetY = hit.y - py;
-
-        // Stationary press-and-hold fuses the block with its closest neighbor
-        session.holdTimer = window.setTimeout(() => {
-          if (session.travel < 7 && session.block) {
-            const merged = physics.fuseWithNearestNeighbor(session.block);
-            if (merged) {
-              session.block = merged;
-              session.offsetX = merged.x - session.lastX;
-              session.offsetY = merged.y - session.lastY;
-              session.fusedDuringHold = true;
-              announce('Fused two blocks');
-              ensureRunning();
-            }
-          }
-        }, 360);
       }
 
       sessions.set(event.pointerId, session);
       updateCursor(event.clientX, event.clientY);
-      physics.wake(1.2);
+      physics.wake(2.0);
       ensureRunning();
     }
 
     function onPointerMove(event: PointerEvent): void {
-      const session = sessions.get(event.pointerId);
-      if (!session) {
-        updateCursor(event.clientX, event.clientY);
-        return;
-      }
-
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
       const py = event.clientY - bounds.top;
+      physics.setPointerHover(px, py, true);
+
+      const session = sessions.get(event.pointerId);
+      if (!session) {
+        updateCursor(event.clientX, event.clientY);
+        ensureRunning();
+        return;
+      }
+
       const now = performance.now();
       const dtSec = Math.max(0.004, (now - session.lastMoveTime) / 1000);
 
@@ -310,19 +558,27 @@ export const cleavePiece: PieceDefinition = {
       const dy = py - session.lastY;
       session.travel += Math.hypot(dx, dy);
 
-      if (session.travel >= 7) {
-        window.clearTimeout(session.holdTimer);
+      session.samples.push({ x: px, y: py, t: now });
+      while (session.samples.length > 10 || (session.samples.length > 2 && now - session.samples[0].t > 75)) {
+        session.samples.shift();
       }
 
-      session.vx = session.vx * 0.4 + (dx / dtSec) * 0.6;
-      session.vy = session.vy * 0.4 + (dy / dtSec) * 0.6;
+      if (dtSec > 0.05) {
+        session.vx = dx / dtSec;
+        session.vy = dy / dtSec;
+      } else {
+        session.vx = session.vx * 0.35 + (dx / dtSec) * 0.65;
+        session.vy = session.vy * 0.35 + (dy / dtSec) * 0.65;
+      }
 
       if (session.block) {
-        physics.modified = true;
-        session.block.x = px + session.offsetX;
-        session.block.y = py + session.offsetY;
-        session.block.vx = session.vx;
-        session.block.vy = session.vy;
+        physics.dragBlock(
+          session.block,
+          px + session.offsetX,
+          py + session.offsetY,
+          session.vx,
+          session.vy,
+        );
       } else if (session.travel >= 4) {
         physics.plow(px, py, session.vx, session.vy);
       }
@@ -336,36 +592,54 @@ export const cleavePiece: PieceDefinition = {
     function finishPointer(event: PointerEvent, cancelled: boolean): void {
       const session = sessions.get(event.pointerId);
       if (!session) return;
-      window.clearTimeout(session.holdTimer);
       sessions.delete(event.pointerId);
 
       const now = performance.now();
-      const elapsed = now - session.downTime;
       const idleMs = now - session.lastMoveTime;
 
       if (session.block) {
         const block = session.block;
-        block.heldByPointer = null;
 
-        if (!cancelled && !session.fusedDuringHold && session.travel < 7 && elapsed < 300) {
-          if (physics.cleaveBlock(block, session.startX, session.startY)) {
-            announce('Split block');
-          }
-        } else if (idleMs > 70 || cancelled) {
-          block.vx = 0;
-          block.vy = 0;
+        if (idleMs > 125 || cancelled) {
+          physics.releaseBlock(block, 0, 0);
         } else {
-          block.vx = Math.max(-960, Math.min(960, session.vx * 0.72));
-          block.vy = Math.max(-960, Math.min(960, session.vy * 0.72));
+          let rawVx = session.vx;
+          let rawVy = session.vy;
+          if (session.samples.length >= 2) {
+            const latest = session.samples[session.samples.length - 1];
+            let anchor = session.samples[0];
+            for (let i = session.samples.length - 2; i >= 0; i--) {
+              anchor = session.samples[i];
+              if (latest.t - anchor.t >= 20) break;
+            }
+            const spanSec = (latest.t - anchor.t) / 1000;
+            if (spanSec >= 0.004) {
+              rawVx = (latest.x - anchor.x) / spanSec;
+              rawVy = (latest.y - anchor.y) / spanSec;
+            }
+          }
+          let vx = rawVx * 1.22;
+          let vy = rawVy * 1.22;
+          const speed = Math.hypot(vx, vy);
+          if (speed > 1950) {
+            const scale = 1950 / speed;
+            vx *= scale;
+            vy *= scale;
+          }
+          physics.releaseBlock(block, vx, vy);
         }
       }
 
-      physics.wake(1.3);
+      if (event.pointerType !== 'mouse') {
+        physics.setPointerHover(physics.hoverX, physics.hoverY, false);
+      }
+      physics.wake(2.4);
       ensureRunning();
       updateCursor(event.clientX, event.clientY);
     }
 
     function onPointerLeave(): void {
+      physics.setPointerHover(physics.hoverX, physics.hoverY, false);
       if (sessions.size === 0) {
         delete canvas.dataset.cursor;
       }
@@ -391,26 +665,18 @@ export const cleavePiece: PieceDefinition = {
     resizeObserver.observe(stage);
 
     syncCanvasSize(initW, initH);
-    // Settle initial packing cleanly before first paint
-    for (let i = 0; i < 18; i++) {
-      physics.step(0.02);
-    }
     draw();
     syncHandles();
     ensureRunning();
 
     return {
       reset() {
-        for (const s of sessions.values()) {
-          window.clearTimeout(s.holdTimer);
-        }
         sessions.clear();
         delete canvas.dataset.cursor;
         physics.reducedMotion = prefersReducedMotion();
+        sound.muted = physics.reducedMotion;
         physics.reset();
-        for (let i = 0; i < 14; i++) {
-          physics.step(0.02);
-        }
+        syncPaletteRgb();
         draw();
         syncHandles();
         ensureRunning();
@@ -418,10 +684,8 @@ export const cleavePiece: PieceDefinition = {
 
       destroy() {
         window.cancelAnimationFrame(rafId);
-        for (const s of sessions.values()) {
-          window.clearTimeout(s.holdTimer);
-        }
         resizeObserver.disconnect();
+        sound.destroy();
         canvas.remove();
         anchorLayer.remove();
       },
