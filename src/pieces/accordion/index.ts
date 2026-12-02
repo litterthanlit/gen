@@ -25,6 +25,11 @@ interface RgbColor {
   b: number;
 }
 
+interface ParsedPleatMaterial {
+  ridge: RgbColor;
+  valley: RgbColor;
+}
+
 function parseCssColor(value: string): RgbColor {
   const clean = value.trim();
   if (clean.startsWith('#')) {
@@ -75,7 +80,7 @@ function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 }
 
-/** Subtle matte paper / ceramic micro-grain (cached 96x96 tile, zero hex literals) */
+/** Fine matte architectural paper / silk micro-grain (cached 96x96 tile, zero hex literals) */
 function buildGrainPattern(
   ctx: CanvasRenderingContext2D,
   rimRgb: RgbColor,
@@ -118,7 +123,7 @@ export const accordionPiece: PieceDefinition = {
     const canvas = document.createElement('canvas');
     canvas.className = 'stage-canvas';
     canvas.id = 'accordion-canvas';
-    canvas.setAttribute('aria-label', 'Accordion interactive block wall');
+    canvas.setAttribute('aria-label', 'Accordion sculptural pleated bellows wall');
 
     const anchorLayer = document.createElement('div');
     anchorLayer.className = 'anchor-layer';
@@ -148,7 +153,8 @@ export const accordionPiece: PieceDefinition = {
     let groundRgb = parseCssColor(wall.palette.ground);
     let rimRgb = parseCssColor(wall.palette.rim);
     let seamRgb = parseCssColor(wall.palette.seam);
-    let parsedWorlds: Array<Array<{ a: RgbColor; b: RgbColor }>> = [];
+    let shadowRgb = parseCssColor(wall.palette.shadow);
+    let parsedWorlds: ParsedPleatMaterial[][] = [];
     let grainPattern: CanvasPattern | null = null;
 
     function syncPaletteRgb(): void {
@@ -156,8 +162,12 @@ export const accordionPiece: PieceDefinition = {
       groundRgb = parseCssColor(wall.palette.ground);
       rimRgb = parseCssColor(wall.palette.rim);
       seamRgb = parseCssColor(wall.palette.seam);
+      shadowRgb = parseCssColor(wall.palette.shadow);
       parsedWorlds = wall.palette.worlds.map((w) =>
-        w.tones.map((pair) => ({ a: parseCssColor(pair.a), b: parseCssColor(pair.b) })),
+        w.materials.map((m) => ({
+          ridge: parseCssColor(m.ridge),
+          valley: parseCssColor(m.valley),
+        })),
       );
       if (ctx) {
         grainPattern = buildGrainPattern(ctx, rimRgb, groundRgb);
@@ -185,7 +195,7 @@ export const accordionPiece: PieceDefinition = {
     function drawSeamPill(split: SplitNode, pointerCoord: number, active: boolean): void {
       if (!ctx) return;
       const b = split.bounds;
-      const alpha = active ? (isLightMode ? 0.48 : 0.65) : isLightMode ? 0.24 : 0.34;
+      const alpha = active ? (isLightMode ? 0.56 : 0.74) : isLightMode ? 0.28 : 0.42;
       ctx.save();
       ctx.fillStyle = rgbaOf(seamRgb, alpha);
       if (split.axis === 'x') {
@@ -208,67 +218,86 @@ export const accordionPiece: PieceDefinition = {
 
     function draw(): void {
       if (!ctx || parsedWorlds.length === 0) return;
+
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = wall.palette.ground;
       ctx.fillRect(0, 0, wall.width, wall.height);
 
-      const prevTones = parsedWorlds[wall.prevWorldIndex % parsedWorlds.length];
-      const nextTones = parsedWorlds[wall.worldIndex % parsedWorlds.length];
+      const prevMats = parsedWorlds[wall.prevWorldIndex % parsedWorlds.length];
+      const nextMats = parsedWorlds[wall.worldIndex % parsedWorlds.length];
       const blend = easeInOutQuad(wall.worldBlend);
-      const invW = 1 / Math.max(1, wall.width);
-      const invH = 1 / Math.max(1, wall.height);
 
       for (const leaf of wall.leaves) {
         const b = leaf.bounds;
         const scale = leaf.press;
-        const w = Math.max(4, b.w * scale);
-        const h = Math.max(4, b.h * scale);
+        const w = Math.max(6, b.w * scale);
+        const h = Math.max(6, b.h * scale);
         const x = b.x + (b.w - w) * 0.5;
         const y = b.y + (b.h - h) * 0.5;
         const r = Math.min(4, Math.min(w, h) * 0.14);
 
-        const idx = leaf.toneIndex % nextTones.length;
-        const stopA = mixRgb(prevTones[idx].a, nextTones[idx].a, blend);
-        const stopB = mixRgb(prevTones[idx].b, nextTones[idx].b, blend);
-        const mid = mixRgb(stopA, stopB, 0.5);
+        const idx = leaf.toneIndex % nextMats.length;
+        const ridge = mixRgb(prevMats[idx].ridge, nextMats[idx].ridge, blend);
+        const valley = mixRgb(prevMats[idx].valley, nextMats[idx].valley, blend);
 
-        // Stretch-responsive luminous angle: wide panels sweep horizontally, tall panels sweep vertically
-        const aspect = (w - h) / Math.max(1, w + h);
-        const nx = (x + w * 0.5) * invW - 0.5;
-        const ny = (y + h * 0.5) * invH - 0.5;
-        const angle = -0.68 + aspect * 0.52 + (nx - ny) * 0.28 + (leaf.id % 3 - 1) * 0.14;
-        const cosA = Math.cos(angle);
-        const sinA = Math.sin(angle);
-        const halfDiag = Math.hypot(w, h) * 0.54;
-        const cx = x + w * 0.5;
-        const cy = y + h * 0.5;
+        if (isLightMode) {
+          ctx.save();
+          ctx.shadowColor = rgbaOf(shadowRgb, 0.09 + leaf.glow * 0.08);
+          ctx.shadowBlur = 10;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 3;
+          ctx.fillStyle = rgbaOf(groundRgb, 0.96);
+          ctx.beginPath();
+          ctx.roundRect(x, y, w, h, r);
+          ctx.fill();
+          ctx.restore();
+        }
 
-        const grad = ctx.createLinearGradient(
-          cx - cosA * halfDiag,
-          cy - sinA * halfDiag,
-          cx + cosA * halfDiag,
-          cy + sinA * halfDiag,
-        );
-        const glowLift = leaf.glow * 16;
-        grad.addColorStop(0, shadeRgb(stopA, glowLift * 0.4));
-        grad.addColorStop(0.54, shadeRgb(mid, 6 + glowLift * 0.7));
-        grad.addColorStop(1, shadeRgb(stopB, 8 + glowLift));
+        // Physical concertina fold angle: stretching flattens the paper toward light; compressing steepens creases
+        const isVertPleats = leaf.pleatAxis === 'x';
+        const span = isVertPleats ? w : h;
+        const stretch = Math.max(0.42, Math.min(2.2, span / Math.max(20, leaf.restSpan)));
+        const foldDepth = Math.max(0.32, Math.min(1.18, 1.06 - (stretch - 0.72) * 0.42));
+
+        const count = leaf.pleatCount;
+        const pleatGrad = isVertPleats
+          ? ctx.createLinearGradient(x, y, x + w, y)
+          : ctx.createLinearGradient(x, y, x, y + h);
+
+        // Crisp V-folded architectural paper facets (two clean planar faces per pleat, zero shiny tubes)
+        const shadowBase = mixRgb(ridge, valley, Math.min(1, 0.72 * foldDepth));
+        const litStart = shadeRgb(ridge, 6 + leaf.glow * 14);
+        const litEdge = shadeRgb(mixRgb(ridge, shadowBase, 0.14), 2 + leaf.glow * 10);
+        const shadeStart = shadeRgb(shadowBase, -4 + leaf.glow * 8);
+        const shadeBounce = shadeRgb(mixRgb(shadowBase, ridge, 0.18), 2 + leaf.glow * 8);
+
+        for (let k = 0; k < count; k++) {
+          const base = k / count;
+          const step = 1 / count;
+          // Sunlit planar face (0.00 -> 0.495)
+          pleatGrad.addColorStop(Math.min(1, base), litStart);
+          pleatGrad.addColorStop(Math.min(1, base + step * 0.485), litEdge);
+          // Crisp architectural ridge crease -> shaded planar face (0.505 -> 0.995)
+          pleatGrad.addColorStop(Math.min(1, base + step * 0.515), shadeStart);
+          pleatGrad.addColorStop(Math.min(1, base + step * 0.985), shadeBounce);
+        }
+        pleatGrad.addColorStop(1, shadeBounce);
 
         ctx.save();
         ctx.beginPath();
         ctx.roundRect(x, y, w, h, r);
-        ctx.fillStyle = grad;
+        ctx.fillStyle = pleatGrad;
         ctx.fill();
         ctx.clip();
 
-        // Soft internal skylight bloom anchored to the luminous corner — breathes as panels stretch
-        const bloomX = cx + cosA * w * 0.28;
-        const bloomY = cy + sinA * h * 0.28;
-        const bloomR = Math.max(w, h) * (0.78 + leaf.glow * 0.18);
-        const radial = ctx.createRadialGradient(bloomX, bloomY, 0, bloomX, bloomY, Math.max(8, bloomR));
-        radial.addColorStop(0, rgbaOf(stopB, 0.24 + leaf.glow * 0.18));
-        radial.addColorStop(1, rgbaOf(stopB, 0));
-        ctx.fillStyle = radial;
+        // Subtle studio skylight wash along the length of the folds
+        const crossGrad = isVertPleats
+          ? ctx.createLinearGradient(x, y, x, y + h)
+          : ctx.createLinearGradient(x, y, x + w, y);
+        crossGrad.addColorStop(0, rgbaOf(rimRgb, isLightMode ? 0.08 : 0.1 + leaf.glow * 0.06));
+        crossGrad.addColorStop(0.45, rgbaOf(rimRgb, 0));
+        crossGrad.addColorStop(1, rgbaOf(shadowRgb, isLightMode ? 0.06 : 0.14));
+        ctx.fillStyle = crossGrad;
         ctx.fillRect(x, y, w, h);
 
         if (grainPattern) {
@@ -277,13 +306,12 @@ export const accordionPiece: PieceDefinition = {
         }
         ctx.restore();
 
-        // Crisp architectural edge rim (luminous bevel in dark mode, fine ink hairline in light mode)
-        const lum = (mid.r * 0.299 + mid.g * 0.587 + mid.b * 0.114) / 255;
-        const rimAlpha = isLightMode
-          ? 0.09 + leaf.glow * 0.12
-          : (lum < 0.2 ? 0.15 : 0.18) + leaf.glow * 0.18;
+        // Crisp architectural frame rim
         ctx.save();
-        ctx.strokeStyle = rgbaOf(rimRgb, rimAlpha);
+        ctx.strokeStyle = rgbaOf(
+          rimRgb,
+          isLightMode ? 0.12 + leaf.glow * 0.12 : 0.16 + leaf.glow * 0.2,
+        );
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.roundRect(x + 0.5, y + 0.5, Math.max(1, w - 1), Math.max(1, h - 1), r);

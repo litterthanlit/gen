@@ -110,57 +110,67 @@
   --cleave-m7-c2: #ff8878;
   --cleave-m7-c3: #ffe3d4;
 
-  /* Piece 02 · Accordion palettes (5 curated luminous gradient worlds) */
+  /* Piece 02 · Accordion palettes (5 curated architectural V-fold concertina worlds) */
 
-  /* 0 · Sunroom Prism (molten terracotta->apricot, amber->cream, Klein->sky, pine->mint) */
-  --acc-w0-t2-a: #cf3d25;
-  --acc-w0-t2-b: #ff9c54;
-  --acc-w0-t3-a: #d97a26;
-  --acc-w0-t3-b: #f7d07a;
-  --acc-w0-t4-a: #1032c7;
-  --acc-w0-t4-b: #63b8ff;
-  --acc-w0-t5-a: #196e5d;
-  --acc-w0-t5-b: #82dbb8;
+  /* 0 · Atelier Paper (ivory, terracotta, Klein cobalt, sunlit ochre, sage celadon) */
+  --acc-w0-m0-r: #efe9df;
+  --acc-w0-m0-v: #cfc5b6;
+  --acc-w0-m1-r: #e35d3b;
+  --acc-w0-m1-v: #a83720;
+  --acc-w0-m2-r: #285ce8;
+  --acc-w0-m2-v: #153399;
+  --acc-w0-m3-r: #edb04c;
+  --acc-w0-m3-v: #bd7924;
+  --acc-w0-m4-r: #66b896;
+  --acc-w0-m4-v: #31755b;
 
-  /* 1 · Aurora Dusk (plum->rose->peach, tangerine->gold, cobalt->periwinkle, violet->orchid) */
-  --acc-w1-t2-a: #c93b78;
-  --acc-w1-t2-b: #ffaa6b;
-  --acc-w1-t3-a: #e86a2c;
-  --acc-w1-t3-b: #ffd982;
-  --acc-w1-t4-a: #1929b8;
-  --acc-w1-t4-b: #7fa2ff;
-  --acc-w1-t5-a: #6b2ec9;
-  --acc-w1-t5-b: #f294e8;
+  /* 1 · Dawn Silk (blush pearl, sunset coral, twilight periwinkle, warm apricot, soft orchid) */
+  --acc-w1-m0-r: #f5e4e8;
+  --acc-w1-m0-v: #cfb2be;
+  --acc-w1-m1-r: #f5766e;
+  --acc-w1-m1-v: #bd424a;
+  --acc-w1-m2-r: #697ef2;
+  --acc-w1-m2-v: #3640a8;
+  --acc-w1-m3-r: #f7b16a;
+  --acc-w1-m3-v: #c77538;
+  --acc-w1-m4-r: #c982f0;
+  --acc-w1-m4-v: #7c3ea8;
 
-  /* 2 · Glacier Glass (dusk->birch apricot, teal->aqua, navy->cerulean, fjord->ice mist) */
-  --acc-w2-t2-a: #c96842;
-  --acc-w2-t2-b: #f7c496;
-  --acc-w2-t3-a: #0f7699;
-  --acc-w2-t3-b: #9be8eb;
-  --acc-w2-t4-a: #0a2d73;
-  --acc-w2-t4-b: #4fb3f5;
-  --acc-w2-t5-a: #243b5c;
-  --acc-w2-t5-b: #9ab9d4;
+  /* 2 · Nordic Travertine (alabaster mist, glacial aqua, birch sand, fjord blue, slate mist) */
+  --acc-w2-m0-r: #ebf0ef;
+  --acc-w2-m0-v: #c4d0d4;
+  --acc-w2-m1-r: #79cad9;
+  --acc-w2-m1-v: #3b899e;
+  --acc-w2-m2-r: #ebaa7c;
+  --acc-w2-m2-v: #b57248;
+  --acc-w2-m3-r: #3f8cd4;
+  --acc-w2-m3-v: #1c538f;
+  --acc-w2-m4-r: #8ba7bf;
+  --acc-w2-m4-v: #4e6a85;
 
-  /* 3 · Kyoto Meadow (lacquer->persimmon, olive->ochre gold, cypress->emerald, plum->cerulean) */
-  --acc-w3-t2-a: #a83622;
-  --acc-w3-t2-b: #f59c62;
-  --acc-w3-t3-a: #9e7424;
-  --acc-w3-t3-b: #ebd284;
-  --acc-w3-t4-a: #164f32;
-  --acc-w3-t4-b: #74c98e;
-  --acc-w3-t5-a: #4f316b;
-  --acc-w3-t5-b: #82b8eb;
+  /* 3 · Kyoto Washi (washi cream, persimmon, matcha moss, antique gold, wisteria) */
+  --acc-w3-m0-r: #f0eadb;
+  --acc-w3-m0-v: #cdc3ae;
+  --acc-w3-m1-r: #e06843;
+  --acc-w3-m1-v: #a13d22;
+  --acc-w3-m2-r: #6aad78;
+  --acc-w3-m2-v: #376e45;
+  --acc-w3-m3-r: #dfb95c;
+  --acc-w3-m3-v: #a68029;
+  --acc-w3-m4-r: #9982c2;
+  --acc-w3-m4-v: #5e4a87;
 
-  /* 4 · KLEUR Spectrum (obsidian->vermilion, bronze->travertine, ocean->cyan->mint, ink->indigo) */
-  --acc-w4-t2-a: #b82914;
-  --acc-w4-t2-b: #ff7c47;
-  --acc-w4-t3-a: #ad7937;
-  --acc-w4-t3-b: #f2d59b;
-  --acc-w4-t4-a: #0d74a8;
-  --acc-w4-t4-b: #9cf0c8;
-  --acc-w4-t5-a: #212e6b;
-  --acc-w4-t5-b: #8ba0e8;
+  /* 4 · Dieter Monolith (warm concrete, signal vermilion, mineral cyan, graphite, travertine gold) */
+  --acc-w4-m0-r: #e3ded6;
+  --acc-w4-m0-v: #bfb8ad;
+  --acc-w4-m1-r: #e84f2a;
+  --acc-w4-m1-v: #a82d14;
+  --acc-w4-m2-r: #47b3cc;
+  --acc-w4-m2-v: #1e728a;
+  --acc-w4-m3-r: #424652;
+  --acc-w4-m3-v: #23262e;
+  --acc-w4-m4-r: #e0b675;
+  --acc-w4-m4-v: #a87e40;
 }
 
 @media (min-width: 40rem) {
@@ -209,41 +219,7 @@
   --accordion-ground: #f4f1ec;
   --accordion-rim: #141210;
   --accordion-seam: #141210;
-  /* Light mode structural gradient anchors (warm mist, soft tinted linen, deep velvety ink) */
-  --acc-w0-t0-a: #ece6dc;
-  --acc-w0-t0-b: #d9cfc0;
-  --acc-w0-t1-a: #e3d6c8;
-  --acc-w0-t1-b: #c7b8a8;
-  --acc-w0-t6-a: #141218;
-  --acc-w0-t6-b: #2e2938;
-
-  --acc-w1-t0-a: #f2e6ec;
-  --acc-w1-t0-b: #ded0de;
-  --acc-w1-t1-a: #e8d5e3;
-  --acc-w1-t1-b: #c9b8d4;
-  --acc-w1-t6-a: #121024;
-  --acc-w1-t6-b: #322452;
-
-  --acc-w2-t0-a: #e6eef0;
-  --acc-w2-t0-b: #ccdce3;
-  --acc-w2-t1-a: #d8e5eb;
-  --acc-w2-t1-b: #b3cad9;
-  --acc-w2-t6-a: #0a1829;
-  --acc-w2-t6-b: #213d5c;
-
-  --acc-w3-t0-a: #edeae0;
-  --acc-w3-t0-b: #d7d4c3;
-  --acc-w3-t1-a: #e0dfd1;
-  --acc-w3-t1-b: #c2c7b6;
-  --acc-w3-t6-a: #121c16;
-  --acc-w3-t6-b: #2b3d30;
-
-  --acc-w4-t0-a: #eceae4;
-  --acc-w4-t0-b: #d6d4cf;
-  --acc-w4-t1-a: #e0dfe0;
-  --acc-w4-t1-b: #c2c5d1;
-  --acc-w4-t6-a: #12141c;
-  --acc-w4-t6-b: #2b3145;
+  --accordion-shadow: #1c1916;
 }
 
 /* Darkroom world (warm carbon ground & quiet bone ink) */
@@ -275,44 +251,10 @@
   --cleave-rim: #f7f8fc;
   --cleave-shadow: #04050a;
 
-  --accordion-ground: #0a0908;
-  --accordion-rim: #f7f5f0;
-  --accordion-seam: #f7f5f0;
-  /* Dark mode structural gradient anchors (velvet dusk, smoky mineral, luminous backlit pearl) */
-  --acc-w0-t0-a: #121114;
-  --acc-w0-t0-b: #27212b;
-  --acc-w0-t1-a: #211c1a;
-  --acc-w0-t1-b: #3d312a;
-  --acc-w0-t6-a: #e6dac8;
-  --acc-w0-t6-b: #faf5ed;
-
-  --acc-w1-t0-a: #0f0d1f;
-  --acc-w1-t0-b: #271f4a;
-  --acc-w1-t1-a: #1e1836;
-  --acc-w1-t1-b: #3d2a5c;
-  --acc-w1-t6-a: #f0d8e0;
-  --acc-w1-t6-b: #fff2eb;
-
-  --acc-w2-t0-a: #0a1421;
-  --acc-w2-t0-b: #1b3047;
-  --acc-w2-t1-a: #152436;
-  --acc-w2-t1-b: #2b4761;
-  --acc-w2-t6-a: #d4e8ec;
-  --acc-w2-t6-b: #f4f7f2;
-
-  --acc-w3-t0-a: #101713;
-  --acc-w3-t0-b: #233329;
-  --acc-w3-t1-a: #1d261f;
-  --acc-w3-t1-b: #364537;
-  --acc-w3-t6-a: #e6dfd0;
-  --acc-w3-t6-b: #f7f4eb;
-
-  --acc-w4-t0-a: #11131a;
-  --acc-w4-t0-b: #252b3d;
-  --acc-w4-t1-a: #1e212b;
-  --acc-w4-t1-b: #363c52;
-  --acc-w4-t6-a: #dfe4ed;
-  --acc-w4-t6-b: #f5f3ee;
+  --accordion-ground: #07080d;
+  --accordion-rim: #f7f8fc;
+  --accordion-seam: #f7f8fc;
+  --accordion-shadow: #04050a;
 }
 
 @media (prefers-reduced-motion: reduce) {

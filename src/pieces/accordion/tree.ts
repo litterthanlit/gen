@@ -5,19 +5,20 @@ export interface Rect {
   h: number;
 }
 
-export interface AccordionToneGradient {
-  a: string;
-  b: string;
+export interface PleatMaterial {
+  ridge: string;
+  valley: string;
 }
 
 export interface AccordionWorld {
-  tones: AccordionToneGradient[];
+  materials: PleatMaterial[];
 }
 
 export interface AccordionPalette {
   ground: string;
   rim: string;
   seam: string;
+  shadow: string;
   worlds: AccordionWorld[];
 }
 
@@ -42,6 +43,9 @@ export interface LeafNode {
   kind: 'leaf';
   id: number;
   toneIndex: number;
+  pleatAxis: 'x' | 'y';
+  pleatCount: number;
+  restSpan: number;
   name: string;
   bounds: Rect;
   press: number;
@@ -59,13 +63,11 @@ export interface SeamHit {
 export const ACCORDION_WORLD_COUNT = 5;
 
 const TONE_NAMES = [
-  'base',
-  'mid',
-  'accent-a',
-  'accent-b',
-  'accent-c',
-  'accent-d',
-  'contrast',
+  'ivory-pleat',
+  'signal-pleat',
+  'cobalt-pleat',
+  'amber-pleat',
+  'mineral-pleat',
 ] as const;
 
 export function readAccordionPalette(): AccordionPalette {
@@ -73,193 +75,161 @@ export function readAccordionPalette(): AccordionPalette {
   const token = (name: string) => s.getPropertyValue(name).trim();
   const worlds: AccordionWorld[] = [];
   for (let i = 0; i < ACCORDION_WORLD_COUNT; i++) {
-    const tones: AccordionToneGradient[] = [];
-    for (let t = 0; t < 7; t++) {
-      tones.push({
-        a: token(`--acc-w${i}-t${t}-a`),
-        b: token(`--acc-w${i}-t${t}-b`),
+    const materials: PleatMaterial[] = [];
+    for (let m = 0; m < 5; m++) {
+      materials.push({
+        ridge: token(`--acc-w${i}-m${m}-r`),
+        valley: token(`--acc-w${i}-m${m}-v`),
       });
     }
-    worlds.push({ tones });
+    worlds.push({ materials });
   }
   return {
     ground: token('--accordion-ground'),
     rim: token('--accordion-rim'),
     seam: token('--accordion-seam'),
+    shadow: token('--accordion-shadow'),
     worlds,
   };
 }
 
 type Blueprint =
-  | { tone: number }
+  | { tone: number; pleat: 'x' | 'y' }
   | { axis: 'x' | 'y'; ratio: number; a: Blueprint; b: Blueprint };
 
 const DESKTOP_BLUEPRINTS: readonly Blueprint[] = [
-  // Composition 1: Commanding vermilion & bone slabs balanced against tight multi-scale chips
+  // Composition 1 (10 sculptural pleated panels): Alternating vertical & horizontal bellows ribs
   {
-    axis: 'y',
+    axis: 'x',
     ratio: 0.56,
     a: {
-      axis: 'x',
-      ratio: 0.62,
+      axis: 'y',
+      ratio: 0.58,
       a: {
         axis: 'x',
-        ratio: 0.27,
-        a: {
-          axis: 'y',
-          ratio: 0.68,
-          a: { tone: 0 },
-          b: {
-            axis: 'x',
-            ratio: 0.42,
-            a: { tone: 3 },
-            b: { tone: 1 },
-          },
-        },
-        b: {
-          axis: 'y',
-          ratio: 0.78,
-          a: { tone: 2 },
-          b: {
-            axis: 'x',
-            ratio: 0.66,
-            a: { tone: 1 },
-            b: { tone: 6 },
-          },
-        },
+        ratio: 0.34,
+        a: { tone: 2, pleat: 'y' },
+        b: { tone: 1, pleat: 'x' },
       },
       b: {
-        axis: 'y',
-        ratio: 0.36,
-        a: {
-          axis: 'x',
-          ratio: 0.34,
-          a: { tone: 6 },
-          b: { tone: 0 },
-        },
+        axis: 'x',
+        ratio: 0.62,
+        a: { tone: 0, pleat: 'x' },
         b: {
-          axis: 'x',
-          ratio: 0.72,
-          a: { tone: 1 },
-          b: {
-            axis: 'y',
-            ratio: 0.46,
-            a: { tone: 4 },
-            b: { tone: 0 },
-          },
+          axis: 'y',
+          ratio: 0.48,
+          a: { tone: 3, pleat: 'y' },
+          b: { tone: 4, pleat: 'x' },
         },
       },
     },
     b: {
-      axis: 'x',
-      ratio: 0.41,
+      axis: 'y',
+      ratio: 0.44,
       a: {
         axis: 'x',
-        ratio: 0.58,
-        a: {
-          axis: 'y',
-          ratio: 0.62,
-          a: { tone: 5 },
-          b: { tone: 0 },
-        },
-        b: {
-          axis: 'y',
-          ratio: 0.38,
-          a: {
-            axis: 'x',
-            ratio: 0.48,
-            a: { tone: 3 },
-            b: { tone: 0 },
-          },
-          b: { tone: 1 },
-        },
+        ratio: 0.54,
+        a: { tone: 0, pleat: 'y' },
+        b: { tone: 4, pleat: 'x' },
       },
       b: {
         axis: 'x',
-        ratio: 0.74,
-        a: {
-          axis: 'y',
-          ratio: 0.72,
-          a: { tone: 0 },
-          b: {
-            axis: 'x',
-            ratio: 0.28,
-            a: { tone: 2 },
-            b: { tone: 1 },
-          },
-        },
+        ratio: 0.38,
+        a: { tone: 3, pleat: 'y' },
         b: {
           axis: 'y',
-          ratio: 0.54,
-          a: { tone: 4 },
-          b: { tone: 5 },
+          ratio: 0.58,
+          a: { tone: 2, pleat: 'x' },
+          b: { tone: 1, pleat: 'y' },
         },
       },
     },
   },
-  // Composition 2: Tall architectural columns flanking stepped horizontal beams
+  // Composition 2 (9 pleated panels): Tall architectural bellows flanking luminous horizontal fans
   {
-    axis: 'x',
-    ratio: 0.34,
+    axis: 'y',
+    ratio: 0.54,
     a: {
-      axis: 'y',
-      ratio: 0.28,
+      axis: 'x',
+      ratio: 0.36,
       a: {
-        axis: 'x',
-        ratio: 0.64,
-        a: { tone: 0 },
-        b: { tone: 3 },
+        axis: 'y',
+        ratio: 0.44,
+        a: { tone: 3, pleat: 'x' },
+        b: { tone: 2, pleat: 'y' },
       },
       b: {
-        axis: 'y',
-        ratio: 0.68,
-        a: { tone: 4 },
+        axis: 'x',
+        ratio: 0.62,
+        a: { tone: 0, pleat: 'x' },
         b: {
-          axis: 'x',
-          ratio: 0.38,
-          a: { tone: 6 },
-          b: { tone: 1 },
+          axis: 'y',
+          ratio: 0.52,
+          a: { tone: 1, pleat: 'y' },
+          b: { tone: 4, pleat: 'x' },
         },
       },
     },
     b: {
-      axis: 'y',
-      ratio: 0.62,
+      axis: 'x',
+      ratio: 0.48,
       a: {
         axis: 'x',
-        ratio: 0.72,
-        a: { tone: 0 },
+        ratio: 0.58,
+        a: { tone: 4, pleat: 'y' },
+        b: { tone: 1, pleat: 'x' },
+      },
+      b: {
+        axis: 'y',
+        ratio: 0.48,
+        a: { tone: 2, pleat: 'x' },
+        b: { tone: 0, pleat: 'y' },
+      },
+    },
+  },
+  // Composition 3 (11 pleated panels): Stepped sculptural acoustic pavilion
+  {
+    axis: 'x',
+    ratio: 0.32,
+    a: {
+      axis: 'y',
+      ratio: 0.38,
+      a: { tone: 0, pleat: 'x' },
+      b: {
+        axis: 'y',
+        ratio: 0.62,
+        a: { tone: 2, pleat: 'y' },
+        b: { tone: 3, pleat: 'x' },
+      },
+    },
+    b: {
+      axis: 'y',
+      ratio: 0.6,
+      a: {
+        axis: 'x',
+        ratio: 0.66,
+        a: { tone: 1, pleat: 'x' },
         b: {
           axis: 'y',
-          ratio: 0.42,
-          a: { tone: 2 },
-          b: {
-            axis: 'x',
-            ratio: 0.5,
-            a: { tone: 1 },
-            b: { tone: 5 },
-          },
+          ratio: 0.46,
+          a: { tone: 4, pleat: 'y' },
+          b: { tone: 0, pleat: 'x' },
         },
       },
       b: {
         axis: 'x',
-        ratio: 0.46,
+        ratio: 0.44,
         a: {
-          axis: 'y',
-          ratio: 0.44,
-          a: { tone: 1 },
-          b: { tone: 2 },
+          axis: 'x',
+          ratio: 0.52,
+          a: { tone: 3, pleat: 'y' },
+          b: { tone: 2, pleat: 'x' },
         },
         b: {
           axis: 'x',
-          ratio: 0.68,
-          a: { tone: 6 },
-          b: {
-            axis: 'y',
-            ratio: 0.52,
-            a: { tone: 3 },
-            b: { tone: 0 },
-          },
+          ratio: 0.6,
+          a: { tone: 0, pleat: 'x' },
+          b: { tone: 4, pleat: 'y' },
         },
       },
     },
@@ -268,7 +238,7 @@ const DESKTOP_BLUEPRINTS: readonly Blueprint[] = [
 
 function transposeBlueprint(bp: Blueprint): Blueprint {
   if ('tone' in bp) {
-    return bp;
+    return { tone: bp.tone, pleat: bp.pleat === 'x' ? 'y' : 'x' };
   }
   return {
     axis: bp.axis === 'x' ? 'y' : 'x',
@@ -296,6 +266,12 @@ export class AccordionWall {
   worldIndex = 0;
   prevWorldIndex = 0;
   worldBlend = 1;
+  elapsed = 0;
+  opticalEnergy = 0;
+  focusX = 0;
+  focusY = 0;
+  targetFocusX = 0;
+  targetFocusY = 0;
   onWorldShift?: (worldIndex: number) => void;
 
   private nextId = 1;
@@ -323,12 +299,21 @@ export class AccordionWall {
     this.palette = readAccordionPalette();
   }
 
+  setLightFocus(px: number, py: number, energyBoost = 0): void {
+    this.targetFocusX = Math.max(-0.85, Math.min(0.85, (px / Math.max(1, this.width)) * 2 - 1));
+    this.targetFocusY = Math.max(-0.85, Math.min(0.85, (py / Math.max(1, this.height)) * 2 - 1));
+    if (energyBoost > 0) {
+      this.opticalEnergy = Math.min(1, this.opticalEnergy + energyBoost);
+    }
+  }
+
   advanceWorld(): void {
     if (this.worldShiftCooldown > 0) return;
     this.prevWorldIndex = this.worldIndex;
     this.worldIndex = (this.worldIndex + 1) % ACCORDION_WORLD_COUNT;
     this.worldBlend = this.reducedMotion ? 1 : 0;
     this.worldShiftCooldown = 0.55;
+    this.opticalEnergy = Math.min(1, this.opticalEnergy + 0.65);
     this.onWorldShift?.(this.worldIndex);
   }
 
@@ -375,6 +360,9 @@ export class AccordionWall {
           kind: 'leaf',
           id: this.nextId++,
           toneIndex: bp.tone,
+          pleatAxis: bp.pleat,
+          pleatCount: 6,
+          restSpan: 120,
           name: TONE_NAMES[bp.tone % TONE_NAMES.length],
           bounds: { x: 0, y: 0, w: 0, h: 0 },
           press: 1,
@@ -409,6 +397,14 @@ export class AccordionWall {
 
     this.root = instantiate(spec);
     this.layout();
+
+    // Lock each panel's initial concertina fold count (3-7 sculptural folds) so stretching unfolds them
+    const idealPitch = this.width < 520 ? 38 : 68;
+    for (const leaf of this.leaves) {
+      const span = leaf.pleatAxis === 'x' ? leaf.bounds.w : leaf.bounds.h;
+      leaf.restSpan = Math.max(24, span);
+      leaf.pleatCount = Math.max(3, Math.min(7, Math.round(span / idealPitch)));
+    }
   }
 
   private minSpanFor(node: AccordionNode, axis: 'x' | 'y'): number {
@@ -683,6 +679,18 @@ export class AccordionWall {
 
   step(rawDt: number): void {
     const dt = Math.min(0.032, Math.max(0.002, rawDt));
+
+    if (!this.reducedMotion) {
+      this.elapsed += dt;
+      this.opticalEnergy = Math.max(0, this.opticalEnergy - dt * 0.85);
+      // Gently relax focus toward center when idle so the optical wall breathes organically
+      const relax = 1 - Math.exp(-dt * 0.55);
+      this.targetFocusX += (0 - this.targetFocusX) * relax;
+      this.targetFocusY += (0 - this.targetFocusY) * relax;
+      const follow = 1 - Math.exp(-dt * 4.2);
+      this.focusX += (this.targetFocusX - this.focusX) * follow;
+      this.focusY += (this.targetFocusY - this.focusY) * follow;
+    }
 
     if (this.worldShiftCooldown > 0) {
       this.worldShiftCooldown = Math.max(0, this.worldShiftCooldown - dt);

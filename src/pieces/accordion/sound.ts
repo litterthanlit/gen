@@ -12,35 +12,41 @@ interface AccordionVoice {
 }
 
 const ACCORDION_VOICES: readonly AccordionVoice[] = [
-  // 0 · Sunroom Terracotta — warm D major 9th Rhodes
+  // 0 · Aurora Portal — lush Eb Lydian reed swell
   {
-    scale: [146.83, 220.0, 293.66, 329.63, 369.99, 440.0, 493.88, 587.33],
-    shiftChord: [146.83, 220.0, 329.63, 369.99],
+    scale: [155.56, 174.61, 233.08, 261.63, 311.13, 349.23, 392.0, 466.16],
+    shiftChord: [155.56, 233.08, 349.23, 392.0],
+    brightness: 0.96,
+  },
+  // 1 · KLEUR Prism — crisp C major 9th Rhodes
+  {
+    scale: [130.81, 164.81, 196.0, 246.94, 261.63, 293.66, 329.63, 392.0],
+    shiftChord: [130.81, 196.0, 293.66, 329.63],
     brightness: 1.0,
   },
-  // 1 · Desert Dusk — lush Eb Lydian reed swell
+  // 2 · Glacier Glass — soft A minor 11th harmonium
   {
-    scale: [155.56, 233.08, 311.13, 349.23, 392.0, 440.0, 466.16, 587.33],
-    shiftChord: [155.56, 233.08, 349.23, 440.0],
-    brightness: 1.08,
+    scale: [146.83, 174.61, 220.0, 261.63, 293.66, 329.63, 392.0, 440.0],
+    shiftChord: [174.61, 220.0, 329.63, 392.0],
+    brightness: 1.06,
   },
-  // 2 · Nordic Glacier — crystalline A minor 11th harmonium
+  // 3 · Liquid Prism — warm F major 9th felt reed
   {
-    scale: [174.61, 220.0, 293.66, 329.63, 392.0, 493.88, 523.25, 659.25],
-    shiftChord: [220.0, 329.63, 392.0, 493.88],
-    brightness: 1.22,
+    scale: [130.81, 146.83, 174.61, 196.0, 220.0, 261.63, 329.63, 392.0],
+    shiftChord: [130.81, 174.61, 261.63, 329.63],
+    brightness: 0.94,
   },
-  // 3 · Kyoto Washi — warm G Hirajoshi / pentatonic reed
+  // 4 · Meadow Light — warm G pentatonic reed
   {
-    scale: [196.0, 220.0, 233.08, 293.66, 311.13, 392.0, 440.0, 587.33],
-    shiftChord: [196.0, 293.66, 311.13, 440.0],
+    scale: [146.83, 164.81, 196.0, 220.0, 246.94, 293.66, 329.63, 392.0],
+    shiftChord: [146.83, 196.0, 293.66, 369.99],
     brightness: 0.92,
   },
-  // 4 · Studio Mineral — crisp C major 9th architectural Rhodes
+  // 5 · Velvet Horizon — serene D major 9th twilight reed
   {
-    scale: [130.81, 196.0, 261.63, 293.66, 329.63, 392.0, 440.0, 523.25],
-    shiftChord: [130.81, 196.0, 293.66, 329.63],
-    brightness: 1.04,
+    scale: [146.83, 185.0, 220.0, 246.94, 293.66, 329.63, 369.99, 440.0],
+    shiftChord: [146.83, 220.0, 329.63, 369.99],
+    brightness: 0.96,
   },
 ];
 
@@ -74,12 +80,12 @@ export class AccordionSound {
     try {
       const ctx = new AudioCtor();
       const master = ctx.createGain();
-      master.gain.value = 0.24;
+      master.gain.value = 0.2;
 
       const warmth = ctx.createBiquadFilter();
       warmth.type = 'lowpass';
-      warmth.frequency.value = 2900;
-      warmth.Q.value = 0.55;
+      warmth.frequency.value = 2100;
+      warmth.Q.value = 0.5;
 
       // Soft ambient room echo bus
       const delayA = ctx.createDelay(0.6);
