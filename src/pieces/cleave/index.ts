@@ -19,10 +19,54 @@ interface PointerSession {
   fusedDuringHold: boolean;
 }
 
+interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+function parseCssColor(value: string): RgbColor {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1);
+    if (hex.length === 3) {
+      return {
+        r: parseInt(hex[0] + hex[0], 16),
+        g: parseInt(hex[1] + hex[1], 16),
+        b: parseInt(hex[2] + hex[2], 16),
+      };
+    }
+    if (hex.length >= 6) {
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+      };
+    }
+  }
+  const match = trimmed.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+  if (match) {
+    return {
+      r: Number(match[1]),
+      g: Number(match[2]),
+      b: Number(match[3]),
+    };
+  }
+  return { r: 20, g: 18, b: 16 };
+}
+
+function mixRgb(a: RgbColor, b: RgbColor, t: number, alpha = 1): string {
+  const k = Math.max(0, Math.min(1, t));
+  const r = Math.round(a.r + (b.r - a.r) * k);
+  const g = Math.round(a.g + (b.g - a.g) * k);
+  const bl = Math.round(a.b + (b.b - a.b) * k);
+  return alpha >= 0.999 ? `rgb(${r}, ${g}, ${bl})` : `rgba(${r}, ${g}, ${bl}, ${alpha.toFixed(3)})`;
+}
+
 export const cleavePiece: PieceDefinition = {
   id: 'cleave',
   title: 'Cleave',
-  hint: 'Tap a block to split · hold to fuse · drag to pack',
+  hint: 'Fling into a corner to spawn cubes · tap to split · hold to fuse',
   theme: 'light',
 
   mount(context: PieceMountContext) {
@@ -52,6 +96,14 @@ export const cleavePiece: PieceDefinition = {
 
     const physics = new CleavePhysics(initW, initH, getTopInset(), prefersReducedMotion());
 
+    let bracketRgb = parseCssColor(physics.palette.bracket);
+    let toneRgbs = physics.palette.tones.map(parseCssColor);
+
+    function syncPaletteRgb(): void {
+      bracketRgb = parseCssColor(physics.palette.bracket);
+      toneRgbs = physics.palette.tones.map(parseCssColor);
+    }
+
     const sessions = new Map<number, PointerSession>();
     const handleButtons = new Map<number, HTMLButtonElement>();
     let dpr = getDpr();
@@ -71,7 +123,70 @@ export const cleavePiece: PieceDefinition = {
       ctx.fillStyle = physics.palette.ground;
       ctx.fillRect(0, 0, physics.width, physics.height);
 
-      // Draw non-held blocks first, then held blocks on top for crisp tactile lift
+      const inkRgb = toneRgbs[0] ?? bracketRgb;
+
+      // 1. Expanding rectangular shockwaves from struck corners
+      for (const w of physics.waves) {
+        const ease = 1 - Math.pow(1 - w.progress, 3);
+        const size = 26 + ease * 136 * w.strength;
+        const rx = w.dirX > 0 ? w.x : w.x - size;
+        const ry = w.dirY > 0 ? w.y : w.y - size;
+        const alpha = Math.pow(1 - w.progress, 1.45) * 0.52;
+        const toneRgb = toneRgbs[w.toneIndex % toneRgbs.length] ?? inkRgb;
+
+        ctx.save();
+        ctx.strokeStyle = mixRgb(toneRgb, toneRgb, 0, alpha);
+        ctx.lineWidth = Math.max(1, (2.4 - w.progress * 1.4) * Math.min(1.25, w.strength));
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, size, size, 3);
+        ctx.stroke();
+
+        if (w.strength > 1.2) {
+          const innerSize = size * 0.64;
+          const irx = w.dirX > 0 ? w.x : w.x - innerSize;
+          const iry = w.dirY > 0 ? w.y : w.y - innerSize;
+          ctx.strokeStyle = mixRgb(toneRgb, toneRgb, 0, alpha * 0.48);
+          ctx.lineWidth = Math.max(0.9, 1.5 - w.progress * 0.8);
+          ctx.beginPath();
+          ctx.roundRect(irx, iry, innerSize, innerSize, 2.5);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 2. Architectural L-brackets in the four corner pockets
+      ctx.save();
+      ctx.lineCap = 'square';
+      ctx.lineJoin = 'miter';
+      ctx.lineWidth = 2.5;
+
+      for (const c of physics.corners) {
+        const outShift = c.proximity * 2.2 + c.recoil * 5.2;
+        const vx = Math.max(5, Math.min(physics.width - 5, c.x - c.dirX * outShift));
+        const vy = Math.max(
+          physics.topInset + 2,
+          Math.min(physics.height - 5, c.y - c.dirY * outShift),
+        );
+        const arm = 26 + c.proximity * 2.5 + Math.max(0, c.recoil) * 5;
+
+        const toneRgb = toneRgbs[c.toneIndex % toneRgbs.length] ?? inkRgb;
+        // Subtly deepen resting bracket on proximity anticipation, then flash full struck pigment
+        const baseColor: RgbColor = {
+          r: bracketRgb.r + (inkRgb.r - bracketRgb.r) * (c.proximity * 0.32),
+          g: bracketRgb.g + (inkRgb.g - bracketRgb.g) * (c.proximity * 0.32),
+          b: bracketRgb.b + (inkRgb.b - bracketRgb.b) * (c.proximity * 0.32),
+        };
+        ctx.strokeStyle = mixRgb(baseColor, toneRgb, c.flash);
+
+        ctx.beginPath();
+        ctx.moveTo(vx + c.dirX * arm, vy);
+        ctx.lineTo(vx, vy);
+        ctx.lineTo(vx, vy + c.dirY * arm);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 3. Draw non-held blocks first, then held blocks on top with lifted tactile shadow
       for (let pass = 0; pass < 2; pass++) {
         for (const b of physics.blocks) {
           const isHeld = b.heldByPointer !== null;
@@ -87,10 +202,22 @@ export const cleavePiece: PieceDefinition = {
           const y = b.y - drawH * 0.5;
           const r = Math.min(3, Math.min(drawW, drawH) * 0.16);
 
+          if (isHeld) {
+            ctx.save();
+            ctx.shadowColor = mixRgb(inkRgb, inkRgb, 0, 0.18);
+            ctx.shadowBlur = 14;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 6;
+          }
+
           ctx.fillStyle = physics.palette.tones[b.toneIndex % physics.palette.tones.length];
           ctx.beginPath();
           ctx.roundRect(x, y, drawW, drawH, r);
           ctx.fill();
+
+          if (isHeld) {
+            ctx.restore();
+          }
         }
       }
     }
@@ -114,6 +241,7 @@ export const cleavePiece: PieceDefinition = {
           btn.dataset.blockId = String(b.id);
 
           btn.addEventListener('keydown', (event: KeyboardEvent) => {
+            physics.stopAutoPlay();
             const target = physics.blocks.find((item) => item.id === b.id);
             if (!target) return;
 
@@ -137,26 +265,26 @@ export const cleavePiece: PieceDefinition = {
               return;
             }
 
-            const step = event.shiftKey ? 42 : 20;
+            const step = event.shiftKey ? 90 : 42;
             let moved = false;
             if (event.key === 'ArrowLeft') {
-              target.vx -= step * 10;
+              target.vx -= step * 12;
               moved = true;
             } else if (event.key === 'ArrowRight') {
-              target.vx += step * 10;
+              target.vx += step * 12;
               moved = true;
             } else if (event.key === 'ArrowUp') {
-              target.vy -= step * 10;
+              target.vy -= step * 12;
               moved = true;
             } else if (event.key === 'ArrowDown') {
-              target.vy += step * 10;
+              target.vy += step * 12;
               moved = true;
             }
 
             if (moved) {
               event.preventDefault();
               physics.modified = true;
-              physics.wake(1.1);
+              physics.wake(1.4);
               ensureRunning();
             }
           });
@@ -233,6 +361,9 @@ export const cleavePiece: PieceDefinition = {
         return;
       }
 
+      // Yield auto-play immediately on the exact frame of user input
+      physics.stopAutoPlay();
+
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
       const py = event.clientY - bounds.top;
@@ -264,9 +395,7 @@ export const cleavePiece: PieceDefinition = {
       };
 
       if (hit && hit.heldByPointer === null) {
-        hit.heldByPointer = event.pointerId;
-        hit.vx = 0;
-        hit.vy = 0;
+        physics.grabBlock(hit, event.pointerId);
         session.block = hit;
         session.offsetX = hit.x - px;
         session.offsetY = hit.y - py;
@@ -279,6 +408,8 @@ export const cleavePiece: PieceDefinition = {
               session.block = merged;
               session.offsetX = merged.x - session.lastX;
               session.offsetY = merged.y - session.lastY;
+              merged.heldTargetX = merged.x;
+              merged.heldTargetY = merged.y;
               session.fusedDuringHold = true;
               announce('Fused two blocks');
               ensureRunning();
@@ -289,7 +420,7 @@ export const cleavePiece: PieceDefinition = {
 
       sessions.set(event.pointerId, session);
       updateCursor(event.clientX, event.clientY);
-      physics.wake(1.2);
+      physics.wake(1.4);
       ensureRunning();
     }
 
@@ -314,15 +445,17 @@ export const cleavePiece: PieceDefinition = {
         window.clearTimeout(session.holdTimer);
       }
 
-      session.vx = session.vx * 0.4 + (dx / dtSec) * 0.6;
-      session.vy = session.vy * 0.4 + (dy / dtSec) * 0.6;
+      session.vx = session.vx * 0.35 + (dx / dtSec) * 0.65;
+      session.vy = session.vy * 0.35 + (dy / dtSec) * 0.65;
 
       if (session.block) {
-        physics.modified = true;
-        session.block.x = px + session.offsetX;
-        session.block.y = py + session.offsetY;
-        session.block.vx = session.vx;
-        session.block.vy = session.vy;
+        physics.dragBlock(
+          session.block,
+          px + session.offsetX,
+          py + session.offsetY,
+          session.vx,
+          session.vy,
+        );
       } else if (session.travel >= 4) {
         physics.plow(px, py, session.vx, session.vy);
       }
@@ -345,22 +478,29 @@ export const cleavePiece: PieceDefinition = {
 
       if (session.block) {
         const block = session.block;
-        block.heldByPointer = null;
 
         if (!cancelled && !session.fusedDuringHold && session.travel < 7 && elapsed < 300) {
+          physics.releaseBlock(block, 0, 0);
           if (physics.cleaveBlock(block, session.startX, session.startY)) {
             announce('Split block');
           }
-        } else if (idleMs > 70 || cancelled) {
-          block.vx = 0;
-          block.vy = 0;
+        } else if (idleMs > 90 || cancelled) {
+          physics.releaseBlock(block, 0, 0);
         } else {
-          block.vx = Math.max(-960, Math.min(960, session.vx * 0.72));
-          block.vy = Math.max(-960, Math.min(960, session.vy * 0.72));
+          // Boost throw velocity (1.12x, clamped to 1950 px/s) so flicks reach all 4 corners
+          let vx = session.vx * 1.12;
+          let vy = session.vy * 1.12;
+          const speed = Math.hypot(vx, vy);
+          if (speed > 1950) {
+            const scale = 1950 / speed;
+            vx *= scale;
+            vy *= scale;
+          }
+          physics.releaseBlock(block, vx, vy);
         }
       }
 
-      physics.wake(1.3);
+      physics.wake(1.6);
       ensureRunning();
       updateCursor(event.clientX, event.clientY);
     }
@@ -371,11 +511,24 @@ export const cleavePiece: PieceDefinition = {
       }
     }
 
+    function onWheel(): void {
+      physics.stopAutoPlay();
+    }
+
+    function onWindowKeyDown(event: KeyboardEvent): void {
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      physics.stopAutoPlay();
+    }
+
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', (e) => finishPointer(e, false));
     canvas.addEventListener('pointercancel', (e) => finishPointer(e, true));
     canvas.addEventListener('pointerleave', onPointerLeave);
+    canvas.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('keydown', onWindowKeyDown);
 
     const resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -391,10 +544,6 @@ export const cleavePiece: PieceDefinition = {
     resizeObserver.observe(stage);
 
     syncCanvasSize(initW, initH);
-    // Settle initial packing cleanly before first paint
-    for (let i = 0; i < 18; i++) {
-      physics.step(0.02);
-    }
     draw();
     syncHandles();
     ensureRunning();
@@ -408,9 +557,7 @@ export const cleavePiece: PieceDefinition = {
         delete canvas.dataset.cursor;
         physics.reducedMotion = prefersReducedMotion();
         physics.reset();
-        for (let i = 0; i < 14; i++) {
-          physics.step(0.02);
-        }
+        syncPaletteRgb();
         draw();
         syncHandles();
         ensureRunning();
@@ -421,6 +568,7 @@ export const cleavePiece: PieceDefinition = {
         for (const s of sessions.values()) {
           window.clearTimeout(s.holdTimer);
         }
+        window.removeEventListener('keydown', onWindowKeyDown);
         resizeObserver.disconnect();
         canvas.remove();
         anchorLayer.remove();
