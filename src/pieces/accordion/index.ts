@@ -1,4 +1,5 @@
 import type { PieceDefinition, PieceMountContext } from '../../gallery/types.ts';
+import { AccordionSound } from './sound.ts';
 import { AccordionWall, type SplitNode } from './tree.ts';
 
 interface PointerSession {
@@ -18,10 +19,97 @@ interface PointerSession {
   lastMoveTime: number;
 }
 
+interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+function parseCssColor(value: string): RgbColor {
+  const clean = value.trim();
+  if (clean.startsWith('#')) {
+    const hex = clean.slice(1);
+    if (hex.length === 3) {
+      return {
+        r: parseInt(hex[0] + hex[0], 16),
+        g: parseInt(hex[1] + hex[1], 16),
+        b: parseInt(hex[2] + hex[2], 16),
+      };
+    }
+    if (hex.length >= 6) {
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+      };
+    }
+  }
+  const m = clean.match(/rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+  if (m) {
+    return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]) };
+  }
+  return { r: 24, g: 22, b: 20 };
+}
+
+function mixRgb(a: RgbColor, b: RgbColor, t: number): RgbColor {
+  const k = Math.max(0, Math.min(1, t));
+  return {
+    r: a.r + (b.r - a.r) * k,
+    g: a.g + (b.g - a.g) * k,
+    b: a.b + (b.b - a.b) * k,
+  };
+}
+
+function shadeRgb(c: RgbColor, delta: number): string {
+  const r = Math.max(0, Math.min(255, Math.round(c.r + delta)));
+  const g = Math.max(0, Math.min(255, Math.round(c.g + delta)));
+  const b = Math.max(0, Math.min(255, Math.round(c.b + delta)));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function rgbaOf(c: RgbColor, alpha: number): string {
+  return `rgba(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)}, ${alpha.toFixed(3)})`;
+}
+
+function easeInOutQuad(t: number): number {
+  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+}
+
+/** Subtle matte paper / ceramic micro-grain (cached 96x96 tile, zero hex literals) */
+function buildGrainPattern(
+  ctx: CanvasRenderingContext2D,
+  rimRgb: RgbColor,
+  groundRgb: RgbColor,
+): CanvasPattern | null {
+  const size = 96;
+  const tile = document.createElement('canvas');
+  tile.width = size;
+  tile.height = size;
+  const tctx = tile.getContext('2d');
+  if (!tctx) return null;
+
+  const img = tctx.createImageData(size, size);
+  const data = img.data;
+  let s = 0x85ebca6b;
+  for (let i = 0; i < data.length; i += 4) {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    const v = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    const c = v > 0.5 ? rimRgb : groundRgb;
+    data[i] = Math.round(c.r);
+    data[i + 1] = Math.round(c.g);
+    data[i + 2] = Math.round(c.b);
+    data[i + 3] = Math.round(Math.abs(v - 0.5) * 16);
+  }
+  tctx.putImageData(img, 0, 0);
+  return ctx.createPattern(tile, 'repeat');
+}
+
 export const accordionPiece: PieceDefinition = {
   id: 'accordion',
   title: 'Accordion',
-  hint: 'Drag any seam or block to stretch · tap a block to open',
+  hint: 'Drag seams or blocks · tap to open · snap to shift',
   theme: 'dark',
 
   mount(context: PieceMountContext) {
@@ -50,9 +138,37 @@ export const accordionPiece: PieceDefinition = {
     const initH = Math.max(240, initRect.height || window.innerHeight);
 
     const wall = new AccordionWall(initW, initH, getTopInset(), prefersReducedMotion());
+    const sound = new AccordionSound();
+    sound.muted = prefersReducedMotion();
+    wall.onWorldShift = (worldIdx) => {
+      sound.playWorldShift(worldIdx);
+    };
+
+    let isLightMode = document.documentElement.dataset.theme === 'light';
+    let groundRgb = parseCssColor(wall.palette.ground);
+    let rimRgb = parseCssColor(wall.palette.rim);
+    let seamRgb = parseCssColor(wall.palette.seam);
+    let parsedWorlds: RgbColor[][] = [];
+    let grainPattern: CanvasPattern | null = null;
+
+    function syncPaletteRgb(): void {
+      isLightMode = document.documentElement.dataset.theme === 'light';
+      groundRgb = parseCssColor(wall.palette.ground);
+      rimRgb = parseCssColor(wall.palette.rim);
+      seamRgb = parseCssColor(wall.palette.seam);
+      parsedWorlds = wall.palette.worlds.map((w) => w.tones.map(parseCssColor));
+      if (ctx) {
+        grainPattern = buildGrainPattern(ctx, rimRgb, groundRgb);
+      }
+    }
+    syncPaletteRgb();
 
     const sessions = new Map<number, PointerSession>();
     const handleButtons = new Map<number, HTMLButtonElement>();
+    let hoveredSplitX: SplitNode | null = null;
+    let hoveredSplitY: SplitNode | null = null;
+    let hoverPx = 0;
+    let hoverPy = 0;
     let dpr = getDpr();
     let rafId = 0;
     let running = false;
@@ -64,11 +180,39 @@ export const accordionPiece: PieceDefinition = {
       canvas.height = Math.max(1, Math.round(h * dpr));
     }
 
-    function draw(): void {
+    function drawSeamPill(split: SplitNode, pointerCoord: number, active: boolean): void {
       if (!ctx) return;
+      const b = split.bounds;
+      const alpha = active ? (isLightMode ? 0.48 : 0.65) : isLightMode ? 0.24 : 0.34;
+      ctx.save();
+      ctx.fillStyle = rgbaOf(seamRgb, alpha);
+      if (split.axis === 'x') {
+        const pillH = Math.min(34, Math.max(14, b.h * 0.26));
+        const cy = Math.max(b.y + pillH * 0.5 + 4, Math.min(b.y + b.h - pillH * 0.5 - 4, pointerCoord));
+        const pillW = active ? 2.5 : 2;
+        ctx.beginPath();
+        ctx.roundRect(split.seamPos - pillW * 0.5, cy - pillH * 0.5, pillW, pillH, pillW);
+        ctx.fill();
+      } else {
+        const pillW = Math.min(34, Math.max(14, b.w * 0.26));
+        const cx = Math.max(b.x + pillW * 0.5 + 4, Math.min(b.x + b.w - pillW * 0.5 - 4, pointerCoord));
+        const pillH = active ? 2.5 : 2;
+        ctx.beginPath();
+        ctx.roundRect(cx - pillW * 0.5, split.seamPos - pillH * 0.5, pillW, pillH, pillH);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function draw(): void {
+      if (!ctx || parsedWorlds.length === 0) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = wall.palette.ground;
       ctx.fillRect(0, 0, wall.width, wall.height);
+
+      const prevTones = parsedWorlds[wall.prevWorldIndex % parsedWorlds.length];
+      const nextTones = parsedWorlds[wall.worldIndex % parsedWorlds.length];
+      const blend = easeInOutQuad(wall.worldBlend);
 
       for (const leaf of wall.leaves) {
         const b = leaf.bounds;
@@ -77,12 +221,68 @@ export const accordionPiece: PieceDefinition = {
         const h = Math.max(4, b.h * scale);
         const x = b.x + (b.w - w) * 0.5;
         const y = b.y + (b.h - h) * 0.5;
-        const r = Math.min(3, Math.min(w, h) * 0.14);
+        const r = Math.min(4, Math.min(w, h) * 0.14);
 
-        ctx.fillStyle = wall.palette.tones[leaf.toneIndex % wall.palette.tones.length];
+        const idx = leaf.toneIndex % nextTones.length;
+        const base = mixRgb(prevTones[idx], nextTones[idx], blend);
+
+        // Aspect-responsive directional daylight sheen across each matte architectural panel
+        const aspectTilt = Math.max(-0.35, Math.min(0.35, (w - h) / Math.max(1, w + h)));
+        const gx0 = x + w * (0.14 - aspectTilt * 0.12);
+        const gy0 = y + h * (0.08 + aspectTilt * 0.12);
+        const gx1 = x + w * (0.86 + aspectTilt * 0.12);
+        const gy1 = y + h * (0.94 - aspectTilt * 0.12);
+
+        const lum = (base.r * 0.299 + base.g * 0.587 + base.b * 0.114) / 255;
+        const hiShift = (lum > 0.72 ? 8 : 14) + leaf.glow * 12;
+        const loShift = lum < 0.16 ? -7 : -14;
+
+        const grad = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
+        grad.addColorStop(0, shadeRgb(base, hiShift));
+        grad.addColorStop(0.52, shadeRgb(base, leaf.glow * 6));
+        grad.addColorStop(1, shadeRgb(base, loShift));
+
+        ctx.save();
         ctx.beginPath();
         ctx.roundRect(x, y, w, h, r);
+        ctx.fillStyle = grad;
         ctx.fill();
+
+        if (grainPattern) {
+          ctx.clip();
+          ctx.fillStyle = grainPattern;
+          ctx.fillRect(x, y, w, h);
+        }
+        ctx.restore();
+
+        // Crisp architectural edge rim (luminous bevel in dark mode, fine ink hairline in light mode)
+        const rimAlpha = isLightMode
+          ? 0.08 + leaf.glow * 0.12
+          : (lum < 0.18 ? 0.13 : 0.16) + leaf.glow * 0.18;
+        ctx.save();
+        ctx.strokeStyle = rgbaOf(rimRgb, rimAlpha);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(x + 0.5, y + 0.5, Math.max(1, w - 1), Math.max(1, h - 1), r);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Whisper-quiet tactile seam capsule indicator when hovering or actively dragging a seam
+      let drewActive = false;
+      for (const s of sessions.values()) {
+        if (s.splitX) {
+          drawSeamPill(s.splitX, s.lastY, true);
+          drewActive = true;
+        }
+        if (s.splitY) {
+          drawSeamPill(s.splitY, s.lastX, true);
+          drewActive = true;
+        }
+      }
+      if (!drewActive) {
+        if (hoveredSplitX) drawSeamPill(hoveredSplitX, hoverPy, false);
+        if (hoveredSplitY) drawSeamPill(hoveredSplitY, hoverPx, false);
       }
     }
 
@@ -104,13 +304,17 @@ export const accordionPiece: PieceDefinition = {
           btn.dataset.leafId = String(leaf.id);
 
           btn.addEventListener('keydown', (event: KeyboardEvent) => {
+            sound.unlock();
             const target = wall.leaves.find((l) => l.id === leaf.id);
             if (!target) return;
 
             if (event.key === 'Enter' || event.code === 'Space') {
               event.preventDefault();
               wall.reducedMotion = prefersReducedMotion();
+              sound.muted = wall.reducedMotion;
+              const areaFrac = (target.bounds.w * target.bounds.h) / Math.max(1, wall.width * wall.height);
               const expanded = wall.toggleFocusLeaf(target);
+              sound.playUnfurl(areaFrac, expanded, wall.worldIndex);
               draw();
               syncHandles();
               ensureRunning();
@@ -131,6 +335,7 @@ export const accordionPiece: PieceDefinition = {
                   Math.min(entry.split.maxRatio, entry.split.restRatio + dir * delta),
                 );
                 if (prefersReducedMotion()) entry.split.ratio = entry.split.restRatio;
+                sound.playSeamGlide(entry.split.restRatio, 0.8, wall.worldIndex);
                 adjusted = true;
               }
             } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
@@ -142,6 +347,7 @@ export const accordionPiece: PieceDefinition = {
                   Math.min(entry.split.maxRatio, entry.split.restRatio + dir * delta),
                 );
                 if (prefersReducedMotion()) entry.split.ratio = entry.split.restRatio;
+                sound.playSeamGlide(entry.split.restRatio, 0.8, wall.worldIndex);
                 adjusted = true;
               }
             }
@@ -194,6 +400,7 @@ export const accordionPiece: PieceDefinition = {
       lastTime = now;
 
       wall.reducedMotion = prefersReducedMotion();
+      sound.muted = wall.reducedMotion;
       wall.step(dt);
       draw();
       syncHandles();
@@ -225,11 +432,23 @@ export const accordionPiece: PieceDefinition = {
         }
       }
 
+      const prevX = hoveredSplitX;
+      const prevY = hoveredSplitY;
+
       if (clientX !== undefined && clientY !== undefined) {
         const bounds = getBounds();
         const px = clientX - bounds.left;
         const py = clientY - bounds.top;
+        hoverPx = px;
+        hoverPy = py;
         const seams = wall.findSeamsNear(px, py, 12);
+        hoveredSplitX = seams.splitX;
+        hoveredSplitY = seams.splitY;
+
+        if (prevX !== hoveredSplitX || prevY !== hoveredSplitY || hoveredSplitX || hoveredSplitY) {
+          draw();
+        }
+
         if (seams.splitX && seams.splitY) {
           canvas.dataset.cursor = 'move';
           return;
@@ -246,6 +465,12 @@ export const accordionPiece: PieceDefinition = {
           canvas.dataset.cursor = 'grab';
           return;
         }
+      } else {
+        hoveredSplitX = null;
+        hoveredSplitY = null;
+        if (prevX || prevY) {
+          draw();
+        }
       }
 
       delete canvas.dataset.cursor;
@@ -255,6 +480,9 @@ export const accordionPiece: PieceDefinition = {
       if (event.button !== 0 && event.pointerType === 'mouse') {
         return;
       }
+
+      sound.muted = prefersReducedMotion();
+      sound.unlock();
 
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
@@ -296,6 +524,7 @@ export const accordionPiece: PieceDefinition = {
         lastMoveTime: now,
       });
 
+      draw();
       updateCursor(event.clientX, event.clientY);
     }
 
@@ -325,28 +554,38 @@ export const accordionPiece: PieceDefinition = {
           const s = session.splitX;
           const avail = Math.max(20, s.bounds.w - wall.gap);
           const targetSeamX = px + session.seamOffsetX;
-          const nextRatio = Math.max(
-            s.minRatio,
-            Math.min(s.maxRatio, (targetSeamX - s.bounds.x - wall.gap * 0.5) / avail),
-          );
+          const rawRatio = (targetSeamX - s.bounds.x - wall.gap * 0.5) / avail;
+          const nextRatio = Math.max(s.minRatio, Math.min(s.maxRatio, rawRatio));
           const ratioVel = (nextRatio - s.ratio) / dtSec;
+          const hitStop = (rawRatio <= s.minRatio && session.vx < -520) || (rawRatio >= s.maxRatio && session.vx > 520);
           s.ratio = nextRatio;
           s.restRatio = nextRatio;
           wall.propagateChildRipple(s, ratioVel);
+          if (Math.abs(dx) > 1.2) {
+            sound.playSeamGlide(nextRatio, Math.abs(ratioVel), wall.worldIndex);
+          }
+          if (hitStop) {
+            wall.advanceWorld();
+          }
         }
 
         if (session.splitY) {
           const s = session.splitY;
           const avail = Math.max(20, s.bounds.h - wall.gap);
           const targetSeamY = py + session.seamOffsetY;
-          const nextRatio = Math.max(
-            s.minRatio,
-            Math.min(s.maxRatio, (targetSeamY - s.bounds.y - wall.gap * 0.5) / avail),
-          );
+          const rawRatio = (targetSeamY - s.bounds.y - wall.gap * 0.5) / avail;
+          const nextRatio = Math.max(s.minRatio, Math.min(s.maxRatio, rawRatio));
           const ratioVel = (nextRatio - s.ratio) / dtSec;
+          const hitStop = (rawRatio <= s.minRatio && session.vy < -520) || (rawRatio >= s.maxRatio && session.vy > 520);
           s.ratio = nextRatio;
           s.restRatio = nextRatio;
           wall.propagateChildRipple(s, ratioVel);
+          if (Math.abs(dy) > 1.2) {
+            sound.playSeamGlide(nextRatio, Math.abs(ratioVel), wall.worldIndex);
+          }
+          if (hitStop) {
+            wall.advanceWorld();
+          }
         }
 
         wall.layout();
@@ -355,6 +594,10 @@ export const accordionPiece: PieceDefinition = {
         ensureRunning();
       } else if (session.travel >= 5) {
         wall.shoveAt(px, py, dx, dy, session.vx, session.vy);
+        const speed = Math.hypot(session.vx, session.vy) / 550;
+        if (Math.hypot(dx, dy) > 2.2) {
+          sound.playSeamGlide(px / Math.max(1, wall.width), speed, wall.worldIndex);
+        }
         draw();
         syncHandles();
         ensureRunning();
@@ -381,9 +624,9 @@ export const accordionPiece: PieceDefinition = {
         s.heldCount = Math.max(0, s.heldCount - 1);
         if (!cancelled && !isTap && idleMs <= 70 && !prefersReducedMotion()) {
           const avail = Math.max(40, s.bounds.w - wall.gap);
-          const throwVel = Math.max(-3.2, Math.min(3.2, session.vx / avail));
+          const throwVel = Math.max(-3.6, Math.min(3.6, session.vx / avail));
           s.velocity = throwVel;
-          s.restRatio = Math.max(s.minRatio, Math.min(s.maxRatio, s.ratio + throwVel * 0.08));
+          s.restRatio = Math.max(s.minRatio, Math.min(s.maxRatio, s.ratio + throwVel * 0.09));
         }
       }
 
@@ -392,9 +635,9 @@ export const accordionPiece: PieceDefinition = {
         s.heldCount = Math.max(0, s.heldCount - 1);
         if (!cancelled && !isTap && idleMs <= 70 && !prefersReducedMotion()) {
           const avail = Math.max(40, s.bounds.h - wall.gap);
-          const throwVel = Math.max(-3.2, Math.min(3.2, session.vy / avail));
+          const throwVel = Math.max(-3.6, Math.min(3.6, session.vy / avail));
           s.velocity = throwVel;
-          s.restRatio = Math.max(s.minRatio, Math.min(s.maxRatio, s.ratio + throwVel * 0.08));
+          s.restRatio = Math.max(s.minRatio, Math.min(s.maxRatio, s.ratio + throwVel * 0.09));
         }
       }
 
@@ -402,7 +645,10 @@ export const accordionPiece: PieceDefinition = {
         const leaf = wall.findLeafAt(session.startX, session.startY);
         if (leaf) {
           wall.reducedMotion = prefersReducedMotion();
+          sound.muted = wall.reducedMotion;
+          const areaFrac = (leaf.bounds.w * leaf.bounds.h) / Math.max(1, wall.width * wall.height);
           const expanded = wall.toggleFocusLeaf(leaf);
+          sound.playUnfurl(areaFrac, expanded, wall.worldIndex);
           announce(expanded ? 'Opened block' : 'Restored block proportions');
         }
       }
@@ -414,8 +660,11 @@ export const accordionPiece: PieceDefinition = {
     }
 
     function onPointerLeave(): void {
+      hoveredSplitX = null;
+      hoveredSplitY = null;
       if (sessions.size === 0) {
         delete canvas.dataset.cursor;
+        draw();
       }
     }
 
@@ -449,21 +698,28 @@ export const accordionPiece: PieceDefinition = {
           if (s.splitY) s.splitY.heldCount = 0;
         }
         sessions.clear();
+        hoveredSplitX = null;
+        hoveredSplitY = null;
         delete canvas.dataset.cursor;
         wall.reducedMotion = prefersReducedMotion();
+        sound.muted = wall.reducedMotion;
         wall.reset();
+        syncPaletteRgb();
         draw();
         syncHandles();
+        ensureRunning();
       },
 
       onThemeChange() {
         wall.refreshPalette();
+        syncPaletteRgb();
         draw();
       },
 
       destroy() {
         window.cancelAnimationFrame(rafId);
         resizeObserver.disconnect();
+        sound.destroy();
         canvas.remove();
         anchorLayer.remove();
       },

@@ -5,9 +5,15 @@ export interface Rect {
   h: number;
 }
 
+export interface AccordionWorld {
+  tones: string[];
+}
+
 export interface AccordionPalette {
   ground: string;
-  tones: string[];
+  rim: string;
+  seam: string;
+  worlds: AccordionWorld[];
 }
 
 export interface SplitNode {
@@ -35,6 +41,7 @@ export interface LeafNode {
   bounds: Rect;
   press: number;
   pressVel: number;
+  glow: number;
 }
 
 export type AccordionNode = SplitNode | LeafNode;
@@ -44,30 +51,40 @@ export interface SeamHit {
   splitY: SplitNode | null;
 }
 
+export const ACCORDION_WORLD_COUNT = 5;
+
 const TONE_NAMES = [
-  'obsidian',
-  'umber',
-  'vermilion',
-  'amber',
-  'cobalt',
-  'jade',
-  'bone',
+  'base',
+  'mid',
+  'accent-a',
+  'accent-b',
+  'accent-c',
+  'accent-d',
+  'contrast',
 ] as const;
 
 export function readAccordionPalette(): AccordionPalette {
   const s = getComputedStyle(document.documentElement);
   const token = (name: string) => s.getPropertyValue(name).trim();
+  const worlds: AccordionWorld[] = [];
+  for (let i = 0; i < ACCORDION_WORLD_COUNT; i++) {
+    worlds.push({
+      tones: [
+        token(`--acc-w${i}-n0`),
+        token(`--acc-w${i}-n1`),
+        token(`--acc-w${i}-p0`),
+        token(`--acc-w${i}-p1`),
+        token(`--acc-w${i}-p2`),
+        token(`--acc-w${i}-p3`),
+        token(`--acc-w${i}-n2`),
+      ],
+    });
+  }
   return {
     ground: token('--accordion-ground'),
-    tones: [
-      token('--accordion-obsidian'),
-      token('--accordion-umber'),
-      token('--accordion-vermilion'),
-      token('--accordion-amber'),
-      token('--accordion-cobalt'),
-      token('--accordion-jade'),
-      token('--accordion-bone'),
-    ],
+    rim: token('--accordion-rim'),
+    seam: token('--accordion-seam'),
+    worlds,
   };
 }
 
@@ -274,8 +291,14 @@ export class AccordionWall {
   splits: SplitNode[] = [];
   modified = false;
 
+  worldIndex = 0;
+  prevWorldIndex = 0;
+  worldBlend = 1;
+  onWorldShift?: (worldIndex: number) => void;
+
   private nextId = 1;
   private blueprintIndex = 0;
+  private worldShiftCooldown = 0;
 
   constructor(width: number, height: number, topInset: number, reducedMotion: boolean) {
     this.width = Math.max(280, width);
@@ -298,6 +321,15 @@ export class AccordionWall {
     this.palette = readAccordionPalette();
   }
 
+  advanceWorld(): void {
+    if (this.worldShiftCooldown > 0) return;
+    this.prevWorldIndex = this.worldIndex;
+    this.worldIndex = (this.worldIndex + 1) % ACCORDION_WORLD_COUNT;
+    this.worldBlend = this.reducedMotion ? 1 : 0;
+    this.worldShiftCooldown = 0.55;
+    this.onWorldShift?.(this.worldIndex);
+  }
+
   resize(width: number, height: number, topInset: number): void {
     const wasPortrait = this.height > this.width * 1.08;
     this.width = Math.max(280, width);
@@ -316,7 +348,11 @@ export class AccordionWall {
   reset(): void {
     if (!this.modified) {
       this.blueprintIndex = (this.blueprintIndex + 1) % DESKTOP_BLUEPRINTS.length;
+      this.prevWorldIndex = this.worldIndex;
+      this.worldIndex = (this.worldIndex + 1) % ACCORDION_WORLD_COUNT;
+      this.worldBlend = this.reducedMotion ? 1 : 0;
     }
+    this.worldShiftCooldown = 0;
     this.refreshPalette();
     this.buildTree();
   }
@@ -341,6 +377,7 @@ export class AccordionWall {
           bounds: { x: 0, y: 0, w: 0, h: 0 },
           press: 1,
           pressVel: 0,
+          glow: 0,
         };
         this.leaves.push(leaf);
         return leaf;
@@ -560,6 +597,7 @@ export class AccordionWall {
       leaf.press = 0.96;
       leaf.pressVel = 0.8;
     }
+    leaf.glow = 1;
     this.layout();
     return !alreadyExpanded;
   }
@@ -569,6 +607,7 @@ export class AccordionWall {
     const leaf = this.findLeafAt(px, py);
     if (!leaf) return;
 
+    leaf.glow = Math.max(leaf.glow, 0.72);
     this.modified = true;
     const chain = this.findAncestorsOf(leaf);
 
@@ -602,16 +641,23 @@ export class AccordionWall {
     this.layout();
   }
 
-  propagateChildRipple(parent: SplitNode, parentVel: number): void {
-    if (this.reducedMotion) return;
+  propagateChildRipple(parent: SplitNode, parentVel: number, depth = 0): void {
+    if (this.reducedMotion || depth > 1) return;
+    const factor = depth === 0 ? 0.3 : 0.16;
     for (const child of [parent.left, parent.right]) {
-      if (child.kind === 'split' && child.axis === parent.axis && child.heldCount === 0) {
-        child.velocity -= parentVel * 0.28;
+      if (child.kind === 'split' && child.heldCount === 0) {
+        if (child.axis === parent.axis) {
+          child.velocity -= parentVel * factor;
+        }
+        this.propagateChildRipple(child, -parentVel * factor, depth + 1);
       }
     }
   }
 
   isAwake(): boolean {
+    if (this.worldBlend < 0.999) {
+      return true;
+    }
     for (const s of this.splits) {
       if (
         s.heldCount > 0 ||
@@ -622,7 +668,11 @@ export class AccordionWall {
       }
     }
     for (const l of this.leaves) {
-      if (Math.abs(l.press - 1) > 0.001 || Math.abs(l.pressVel) > 0.002) {
+      if (
+        Math.abs(l.press - 1) > 0.001 ||
+        Math.abs(l.pressVel) > 0.002 ||
+        l.glow > 0.005
+      ) {
         return true;
       }
     }
@@ -631,6 +681,13 @@ export class AccordionWall {
 
   step(rawDt: number): void {
     const dt = Math.min(0.032, Math.max(0.002, rawDt));
+
+    if (this.worldShiftCooldown > 0) {
+      this.worldShiftCooldown = Math.max(0, this.worldShiftCooldown - dt);
+    }
+    if (this.worldBlend < 1) {
+      this.worldBlend = this.reducedMotion ? 1 : Math.min(1, this.worldBlend + dt / 0.56);
+    }
 
     for (const s of this.splits) {
       if (s.heldCount > 0) {
@@ -644,18 +701,26 @@ export class AccordionWall {
       }
 
       // Underdamped harmonic spring for tactile accordion pleat bounce
-      const stiffness = 152;
-      const damping = 12.4;
+      const stiffness = 156;
+      const damping = 12.0;
       const acc = (s.restRatio - s.ratio) * stiffness - s.velocity * damping;
       s.velocity += acc * dt;
       s.ratio += s.velocity * dt;
 
       if (s.ratio < s.minRatio) {
+        const hitSpeed = Math.abs(s.velocity);
         s.ratio = s.minRatio;
-        s.velocity = Math.abs(s.velocity) * 0.35;
+        s.velocity = hitSpeed * 0.38;
+        if (hitSpeed > 1.35) {
+          this.advanceWorld();
+        }
       } else if (s.ratio > s.maxRatio) {
+        const hitSpeed = Math.abs(s.velocity);
         s.ratio = s.maxRatio;
-        s.velocity = -Math.abs(s.velocity) * 0.35;
+        s.velocity = -hitSpeed * 0.38;
+        if (hitSpeed > 1.35) {
+          this.advanceWorld();
+        }
       }
 
       if (Math.abs(s.velocity) < 0.0015 && Math.abs(s.restRatio - s.ratio) < 0.0006) {
@@ -668,6 +733,7 @@ export class AccordionWall {
       if (this.reducedMotion) {
         leaf.press = 1;
         leaf.pressVel = 0;
+        leaf.glow = 0;
       } else {
         const acc = (1 - leaf.press) * 220 - leaf.pressVel * 19;
         leaf.pressVel += acc * dt;
@@ -675,6 +741,9 @@ export class AccordionWall {
         if (Math.abs(leaf.press - 1) < 0.0008 && Math.abs(leaf.pressVel) < 0.002) {
           leaf.press = 1;
           leaf.pressVel = 0;
+        }
+        if (leaf.glow > 0) {
+          leaf.glow = Math.max(0, leaf.glow - dt * 2.1);
         }
       }
     }
