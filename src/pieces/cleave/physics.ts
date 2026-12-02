@@ -1,7 +1,8 @@
 export interface CleaveMood {
-  outer: string;
-  mid: string;
-  inner: string;
+  c0: string;
+  c1: string;
+  c2: string;
+  c3: string;
 }
 
 export interface CleavePalette {
@@ -11,7 +12,8 @@ export interface CleavePalette {
 }
 
 export interface CleaveAudioHooks {
-  onBlockTap?(area: number, speed: number): void;
+  onGrab?(area: number, moodIndex: number): void;
+  onBlockTap?(area: number, speed: number, moodIndex: number): void;
   onWallWave?(moodIndex: number, speed: number): void;
 }
 
@@ -62,7 +64,7 @@ interface StageBounds {
   maxY: number;
 }
 
-const MOOD_COUNT = 5;
+const MOOD_COUNT = 8;
 
 const SUBSTEPS = 8;
 const SOLVER_PASSES = 14;
@@ -88,9 +90,10 @@ export function readCleavePalette(): CleavePalette {
   const moods: CleaveMood[] = [];
   for (let i = 0; i < MOOD_COUNT; i++) {
     moods.push({
-      outer: token(`--cleave-m${i}-outer`),
-      mid: token(`--cleave-m${i}-mid`),
-      inner: token(`--cleave-m${i}-inner`),
+      c0: token(`--cleave-m${i}-c0`),
+      c1: token(`--cleave-m${i}-c1`),
+      c2: token(`--cleave-m${i}-c2`),
+      c3: token(`--cleave-m${i}-c3`),
     });
   }
   return {
@@ -182,6 +185,7 @@ export class CleavePhysics {
     block.heldTargetY = block.y;
     block.vx = 0;
     block.vy = 0;
+    this.audioHooks.onGrab?.(block.w * block.h, this.moodIndex);
   }
 
   dragBlock(block: CleaveBlock, targetX: number, targetY: number, vx: number, vy: number): void {
@@ -751,7 +755,7 @@ export class CleavePhysics {
               if (relVx < 0) {
                 const impactSpeed = -relVx;
                 if (p === 0 && impactSpeed > 130) {
-                  this.audioHooks.onBlockTap?.(Math.min(mA, mB), impactSpeed);
+                  this.audioHooks.onBlockTap?.(Math.min(mA, mB), impactSpeed, this.moodIndex);
                 }
                 const imp = (1 + BLOCK_RESTITUTION) * relVx;
                 if (!heldA && !pinAX) A.vx += signX * imp * wA;
@@ -811,7 +815,7 @@ export class CleavePhysics {
               if (relVy < 0) {
                 const impactSpeed = -relVy;
                 if (p === 0 && impactSpeed > 130) {
-                  this.audioHooks.onBlockTap?.(Math.min(mA, mB), impactSpeed);
+                  this.audioHooks.onBlockTap?.(Math.min(mA, mB), impactSpeed, this.moodIndex);
                 }
                 const imp = (1 + BLOCK_RESTITUTION) * relVy;
                 if (!heldA && !pinAY) A.vy += signY * imp * wA;
