@@ -25,15 +25,10 @@ interface RgbColor {
   b: number;
 }
 
-interface ParsedOpticalWorld {
-  c0: RgbColor;
-  c1: RgbColor;
-  c2: RgbColor;
-  c3: RgbColor;
+interface ParsedPleatMaterial {
+  ridge: RgbColor;
+  valley: RgbColor;
 }
-
-const FLUID_W = 144;
-const FLUID_H = 92;
 
 function parseCssColor(value: string): RgbColor {
   const clean = value.trim();
@@ -70,6 +65,13 @@ function mixRgb(a: RgbColor, b: RgbColor, t: number): RgbColor {
   };
 }
 
+function shadeRgb(c: RgbColor, delta: number): string {
+  const r = Math.max(0, Math.min(255, Math.round(c.r + delta)));
+  const g = Math.max(0, Math.min(255, Math.round(c.g + delta)));
+  const b = Math.max(0, Math.min(255, Math.round(c.b + delta)));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
 function rgbaOf(c: RgbColor, alpha: number): string {
   return `rgba(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)}, ${alpha.toFixed(3)})`;
 }
@@ -78,7 +80,7 @@ function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 }
 
-/** Subtle frosted architectural micro-grain (cached 96x96 tile, zero hex literals) */
+/** Fine matte architectural paper / silk micro-grain (cached 96x96 tile, zero hex literals) */
 function buildGrainPattern(
   ctx: CanvasRenderingContext2D,
   rimRgb: RgbColor,
@@ -103,7 +105,7 @@ function buildGrainPattern(
     data[i] = Math.round(c.r);
     data[i + 1] = Math.round(c.g);
     data[i + 2] = Math.round(c.b);
-    data[i + 3] = Math.round(Math.abs(v - 0.5) * 18);
+    data[i + 3] = Math.round(Math.abs(v - 0.5) * 16);
   }
   tctx.putImageData(img, 0, 0);
   return ctx.createPattern(tile, 'repeat');
@@ -121,7 +123,7 @@ export const accordionPiece: PieceDefinition = {
     const canvas = document.createElement('canvas');
     canvas.className = 'stage-canvas';
     canvas.id = 'accordion-canvas';
-    canvas.setAttribute('aria-label', 'Accordion interactive optical pleat wall');
+    canvas.setAttribute('aria-label', 'Accordion sculptural pleated bellows wall');
 
     const anchorLayer = document.createElement('div');
     anchorLayer.className = 'anchor-layer';
@@ -132,17 +134,6 @@ export const accordionPiece: PieceDefinition = {
     if (!ctx) {
       throw new Error('2D canvas context unavailable.');
     }
-
-    // Offscreen procedural fluid light canvas refracted through each architectural glass pleat
-    const fieldCanvas = document.createElement('canvas');
-    fieldCanvas.width = FLUID_W;
-    fieldCanvas.height = FLUID_H;
-    const fieldCtx = fieldCanvas.getContext('2d');
-    if (!fieldCtx) {
-      throw new Error('Offscreen 2D canvas context unavailable.');
-    }
-    const fieldImg = fieldCtx.createImageData(FLUID_W, FLUID_H);
-    const fieldData = fieldImg.data;
 
     const getBounds = () => stage.getBoundingClientRect();
     const getDpr = () => Math.min(2, Math.max(1, window.devicePixelRatio || 1));
@@ -163,7 +154,7 @@ export const accordionPiece: PieceDefinition = {
     let rimRgb = parseCssColor(wall.palette.rim);
     let seamRgb = parseCssColor(wall.palette.seam);
     let shadowRgb = parseCssColor(wall.palette.shadow);
-    let parsedWorlds: ParsedOpticalWorld[] = [];
+    let parsedWorlds: ParsedPleatMaterial[][] = [];
     let grainPattern: CanvasPattern | null = null;
 
     function syncPaletteRgb(): void {
@@ -172,12 +163,12 @@ export const accordionPiece: PieceDefinition = {
       rimRgb = parseCssColor(wall.palette.rim);
       seamRgb = parseCssColor(wall.palette.seam);
       shadowRgb = parseCssColor(wall.palette.shadow);
-      parsedWorlds = wall.palette.worlds.map((w) => ({
-        c0: parseCssColor(w.c0),
-        c1: parseCssColor(w.c1),
-        c2: parseCssColor(w.c2),
-        c3: parseCssColor(w.c3),
-      }));
+      parsedWorlds = wall.palette.worlds.map((w) =>
+        w.materials.map((m) => ({
+          ridge: parseCssColor(m.ridge),
+          valley: parseCssColor(m.valley),
+        })),
+      );
       if (ctx) {
         grainPattern = buildGrainPattern(ctx, rimRgb, groundRgb);
       }
@@ -201,103 +192,10 @@ export const accordionPiece: PieceDefinition = {
       canvas.height = Math.max(1, Math.round(h * dpr));
     }
 
-    /**
-     * Real-time 2-stage curl-warped 4-stop optical field.
-     * Sweeps luminous Cosmos colour ribbons across the wall; each Accordion pane
-     * then refracts its own optical lens window through this living field.
-     */
-    function renderOpticalField(): void {
-      if (!fieldCtx || parsedWorlds.length === 0) return;
-
-      const prevWorld = parsedWorlds[wall.prevWorldIndex % parsedWorlds.length];
-      const nextWorld = parsedWorlds[wall.worldIndex % parsedWorlds.length];
-      const mt = easeInOutQuad(wall.worldBlend);
-
-      const c0 = mixRgb(prevWorld.c0, nextWorld.c0, mt);
-      const c1 = mixRgb(prevWorld.c1, nextWorld.c1, mt);
-      const c2 = mixRgb(prevWorld.c2, nextWorld.c2, mt);
-      const c3 = mixRgb(prevWorld.c3, nextWorld.c3, mt);
-
-      const t = wall.reducedMotion ? 0 : wall.elapsed * 0.54;
-      const warpAmp = wall.reducedMotion ? 0.1 : 0.28 + wall.opticalEnergy * 0.14;
-      const aspect = wall.width / Math.max(1, wall.height);
-      const scaleX = Math.min(1.4, Math.max(0.75, aspect * 0.86));
-      const fx = wall.focusX;
-      const fy = wall.focusY;
-
-      let ptr = 0;
-      for (let py = 0; py < FLUID_H; py++) {
-        const ny = (py / (FLUID_H - 1)) * 2 - 1;
-        const sinNy = Math.sin(ny * 2.05 + t * 0.72);
-        const cosNy = Math.cos(ny * 1.55 - t * 0.48);
-
-        for (let px = 0; px < FLUID_W; px++) {
-          const nx = (px / (FLUID_W - 1)) * 2 - 1;
-
-          // Stage-1 gentle liquid curl
-          const qx = nx * scaleX + (sinNy * 0.56 + Math.cos((nx - ny) * 1.65 - t * 0.52) * 0.44) * warpAmp;
-          const qy = ny + (Math.cos(nx * 1.85 - t * 0.64) * 0.56 + Math.sin((nx + ny) * 1.5 + t * 0.44) * 0.44) * warpAmp;
-
-          // Stage-2 sweeping folded S-ribbon
-          const wx = qx + Math.sin(qy * 2.25 - qx * 1.1 + t * 0.56) * 0.24;
-          const wy = qy + Math.cos(qx * 2.1 + qy * 1.05 - t * 0.5) * 0.24;
-
-          const relX = wx - fx * scaleX * 0.48;
-          const relY = wy - fy * 0.48;
-          const phase =
-            relX * 1.38 +
-            relY * 0.94 +
-            Math.sin(relX * 1.28 - relY * 1.15 + t * 0.38) * 0.48 +
-            cosNy * 0.14;
-          let c = 0.5 + 0.49 * Math.sin(phase - 0.18);
-
-          // Gentle warm glow around active interaction focus
-          const dfx = (nx - fx) * scaleX;
-          const dfy = ny - fy;
-          c += Math.exp(-(dfx * dfx + dfy * dfy) * 1.9) * wall.opticalEnergy * 0.18;
-
-          if (c < 0) c = -c * 0.6;
-          else if (c > 1) c = 1 - (c - 1) * 0.6;
-          if (c < 0) c = 0;
-          else if (c > 1) c = 1;
-
-          let r: number;
-          let g: number;
-          let b: number;
-          if (c < 0.31) {
-            const k = c / 0.31;
-            const s = k * k * (3 - 2 * k);
-            r = c0.r + (c1.r - c0.r) * s;
-            g = c0.g + (c1.g - c0.g) * s;
-            b = c0.b + (c1.b - c0.b) * s;
-          } else if (c < 0.65) {
-            const k = (c - 0.31) / 0.34;
-            const s = k * k * (3 - 2 * k);
-            r = c1.r + (c2.r - c1.r) * s;
-            g = c1.g + (c2.g - c1.g) * s;
-            b = c1.b + (c2.b - c1.b) * s;
-          } else {
-            const k = (c - 0.65) / 0.35;
-            const s = k * k * (3 - 2 * k);
-            r = c2.r + (c3.r - c2.r) * s;
-            g = c2.g + (c3.g - c2.g) * s;
-            b = c2.b + (c3.b - c2.b) * s;
-          }
-
-          fieldData[ptr++] = r;
-          fieldData[ptr++] = g;
-          fieldData[ptr++] = b;
-          fieldData[ptr++] = 255;
-        }
-      }
-
-      fieldCtx.putImageData(fieldImg, 0, 0);
-    }
-
     function drawSeamPill(split: SplitNode, pointerCoord: number, active: boolean): void {
       if (!ctx) return;
       const b = split.bounds;
-      const alpha = active ? (isLightMode ? 0.52 : 0.72) : isLightMode ? 0.28 : 0.4;
+      const alpha = active ? (isLightMode ? 0.56 : 0.74) : isLightMode ? 0.28 : 0.42;
       ctx.save();
       ctx.fillStyle = rgbaOf(seamRgb, alpha);
       if (split.axis === 'x') {
@@ -321,29 +219,30 @@ export const accordionPiece: PieceDefinition = {
     function draw(): void {
       if (!ctx || parsedWorlds.length === 0) return;
 
-      renderOpticalField();
-
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = wall.palette.ground;
       ctx.fillRect(0, 0, wall.width, wall.height);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
 
-      const invW = 1 / Math.max(1, wall.width);
-      const invH = 1 / Math.max(1, wall.height);
+      const prevMats = parsedWorlds[wall.prevWorldIndex % parsedWorlds.length];
+      const nextMats = parsedWorlds[wall.worldIndex % parsedWorlds.length];
+      const blend = easeInOutQuad(wall.worldBlend);
 
       for (const leaf of wall.leaves) {
         const b = leaf.bounds;
         const scale = leaf.press;
-        const w = Math.max(4, b.w * scale);
-        const h = Math.max(4, b.h * scale);
+        const w = Math.max(6, b.w * scale);
+        const h = Math.max(6, b.h * scale);
         const x = b.x + (b.w - w) * 0.5;
         const y = b.y + (b.h - h) * 0.5;
-        const r = Math.min(5, Math.min(w, h) * 0.14);
+        const r = Math.min(4, Math.min(w, h) * 0.14);
+
+        const idx = leaf.toneIndex % nextMats.length;
+        const ridge = mixRgb(prevMats[idx].ridge, nextMats[idx].ridge, blend);
+        const valley = mixRgb(prevMats[idx].valley, nextMats[idx].valley, blend);
 
         if (isLightMode) {
           ctx.save();
-          ctx.shadowColor = rgbaOf(shadowRgb, 0.08 + leaf.glow * 0.08);
+          ctx.shadowColor = rgbaOf(shadowRgb, 0.09 + leaf.glow * 0.08);
           ctx.shadowBlur = 10;
           ctx.shadowOffsetX = 0;
           ctx.shadowOffsetY = 3;
@@ -354,44 +253,52 @@ export const accordionPiece: PieceDefinition = {
           ctx.restore();
         }
 
-        // Optical glass-pleat lens refraction:
-        // Each pane refracts a distinct, stretch-responsive slice of the shared fluid field
-        // so light bends & steps crisply across every architectural seam as you stretch pleats.
-        const areaFrac = Math.min(1, (w * h) * invW * invH);
-        const lensZoom = 0.72 + Math.sqrt(areaFrac) * 0.42;
-        const shiftU = ((leaf.toneIndex % 3) - 1) * 0.095;
-        const shiftV = (Math.floor(leaf.toneIndex / 3) - 1) * 0.075;
+        // Physical concertina fold angle: stretching flattens the paper toward light; compressing steepens creases
+        const isVertPleats = leaf.pleatAxis === 'x';
+        const span = isVertPleats ? w : h;
+        const stretch = Math.max(0.42, Math.min(2.2, span / Math.max(20, leaf.restSpan)));
+        const foldDepth = Math.max(0.32, Math.min(1.18, 1.06 - (stretch - 0.72) * 0.42));
 
-        const baseSu = (x + w * 0.5) * invW + shiftU;
-        const baseSv = (y + h * 0.5) * invH + shiftV;
-        const srcW = Math.min(FLUID_W, Math.max(12, w * invW * FLUID_W * lensZoom));
-        const srcH = Math.min(FLUID_H, Math.max(10, h * invH * FLUID_H * lensZoom));
-        const srcX = Math.max(0, Math.min(FLUID_W - srcW, baseSu * FLUID_W - srcW * 0.5));
-        const srcY = Math.max(0, Math.min(FLUID_H - srcH, baseSv * FLUID_H - srcH * 0.5));
+        const count = leaf.pleatCount;
+        const pleatGrad = isVertPleats
+          ? ctx.createLinearGradient(x, y, x + w, y)
+          : ctx.createLinearGradient(x, y, x, y + h);
+
+        // Crisp V-folded architectural paper facets (two clean planar faces per pleat, zero shiny tubes)
+        const shadowBase = mixRgb(ridge, valley, Math.min(1, 0.72 * foldDepth));
+        const litStart = shadeRgb(ridge, 6 + leaf.glow * 14);
+        const litEdge = shadeRgb(mixRgb(ridge, shadowBase, 0.14), 2 + leaf.glow * 10);
+        const shadeStart = shadeRgb(shadowBase, -4 + leaf.glow * 8);
+        const shadeBounce = shadeRgb(mixRgb(shadowBase, ridge, 0.18), 2 + leaf.glow * 8);
+
+        for (let k = 0; k < count; k++) {
+          const base = k / count;
+          const step = 1 / count;
+          // Sunlit planar face (0.00 -> 0.495)
+          pleatGrad.addColorStop(Math.min(1, base), litStart);
+          pleatGrad.addColorStop(Math.min(1, base + step * 0.485), litEdge);
+          // Crisp architectural ridge crease -> shaded planar face (0.505 -> 0.995)
+          pleatGrad.addColorStop(Math.min(1, base + step * 0.515), shadeStart);
+          pleatGrad.addColorStop(Math.min(1, base + step * 0.985), shadeBounce);
+        }
+        pleatGrad.addColorStop(1, shadeBounce);
 
         ctx.save();
         ctx.beginPath();
         ctx.roundRect(x, y, w, h, r);
+        ctx.fillStyle = pleatGrad;
+        ctx.fill();
         ctx.clip();
 
-        ctx.drawImage(fieldCanvas, srcX, srcY, srcW, srcH, x, y, w, h);
-
-        // Curved architectural glass-pleat sheen (subtle convex refraction catchlight)
-        const isWide = w >= h;
-        const sheen = isWide
+        // Subtle studio skylight wash along the length of the folds
+        const crossGrad = isVertPleats
           ? ctx.createLinearGradient(x, y, x, y + h)
           : ctx.createLinearGradient(x, y, x + w, y);
-        sheen.addColorStop(0, rgbaOf(rimRgb, isLightMode ? 0.07 : 0.12 + leaf.glow * 0.1));
-        sheen.addColorStop(0.28, rgbaOf(rimRgb, 0));
-        sheen.addColorStop(0.76, rgbaOf(shadowRgb, 0));
-        sheen.addColorStop(1, rgbaOf(shadowRgb, isLightMode ? 0.06 : 0.16));
-        ctx.fillStyle = sheen;
+        crossGrad.addColorStop(0, rgbaOf(rimRgb, isLightMode ? 0.08 : 0.1 + leaf.glow * 0.06));
+        crossGrad.addColorStop(0.45, rgbaOf(rimRgb, 0));
+        crossGrad.addColorStop(1, rgbaOf(shadowRgb, isLightMode ? 0.06 : 0.14));
+        ctx.fillStyle = crossGrad;
         ctx.fillRect(x, y, w, h);
-
-        if (leaf.glow > 0.01) {
-          ctx.fillStyle = rgbaOf(rimRgb, leaf.glow * (isLightMode ? 0.1 : 0.15));
-          ctx.fillRect(x, y, w, h);
-        }
 
         if (grainPattern) {
           ctx.fillStyle = grainPattern;
@@ -399,11 +306,11 @@ export const accordionPiece: PieceDefinition = {
         }
         ctx.restore();
 
-        // Crisp bevelled optical glass rim
+        // Crisp architectural frame rim
         ctx.save();
         ctx.strokeStyle = rgbaOf(
           rimRgb,
-          isLightMode ? 0.13 + leaf.glow * 0.12 : 0.2 + leaf.glow * 0.2,
+          isLightMode ? 0.12 + leaf.glow * 0.12 : 0.16 + leaf.glow * 0.2,
         );
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -458,11 +365,6 @@ export const accordionPiece: PieceDefinition = {
               sound.muted = wall.reducedMotion;
               const areaFrac = (target.bounds.w * target.bounds.h) / Math.max(1, wall.width * wall.height);
               const expanded = wall.toggleFocusLeaf(target);
-              wall.setLightFocus(
-                target.bounds.x + target.bounds.w * 0.5,
-                target.bounds.y + target.bounds.h * 0.5,
-                0.35,
-              );
               sound.playUnfurl(areaFrac, expanded, wall.worldIndex);
               draw();
               syncHandles();
@@ -656,8 +558,6 @@ export const accordionPiece: PieceDefinition = {
         splitY.velocity = 0;
       }
 
-      wall.setLightFocus(px, py, 0.16);
-
       sessions.set(event.pointerId, {
         pointerId: event.pointerId,
         splitX,
@@ -676,7 +576,6 @@ export const accordionPiece: PieceDefinition = {
       });
 
       draw();
-      ensureRunning();
       updateCursor(event.clientX, event.clientY);
     }
 
@@ -699,8 +598,6 @@ export const accordionPiece: PieceDefinition = {
 
       session.vx = session.vx * 0.42 + (dx / dtSec) * 0.58;
       session.vy = session.vy * 0.42 + (dy / dtSec) * 0.58;
-
-      wall.setLightFocus(px, py, Math.min(0.14, Math.hypot(dx, dy) * 0.004));
 
       if (session.splitX || session.splitY) {
         wall.modified = true;
@@ -802,7 +699,6 @@ export const accordionPiece: PieceDefinition = {
           sound.muted = wall.reducedMotion;
           const areaFrac = (leaf.bounds.w * leaf.bounds.h) / Math.max(1, wall.width * wall.height);
           const expanded = wall.toggleFocusLeaf(leaf);
-          wall.setLightFocus(session.startX, session.startY, 0.35);
           sound.playUnfurl(areaFrac, expanded, wall.worldIndex);
           announce(expanded ? 'Opened block' : 'Restored block proportions');
         }
@@ -845,7 +741,6 @@ export const accordionPiece: PieceDefinition = {
     wall.layout();
     draw();
     syncHandles();
-    ensureRunning();
 
     return {
       reset() {

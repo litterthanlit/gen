@@ -110,43 +110,67 @@
   --cleave-m7-c2: #ff8878;
   --cleave-m7-c3: #ffe3d4;
 
-  /* Piece 02 · Accordion palettes (6 curated luminous optical pleat worlds) */
+  /* Piece 02 · Accordion palettes (5 curated architectural V-fold concertina worlds) */
 
-  /* 0 · Aurora Portal (IMG_1213: deep indigo -> royal cobalt -> luminous rose -> sunset apricot) */
-  --acc-w0-c0: #090a24;
-  --acc-w0-c1: #2148f0;
-  --acc-w0-c2: #ff5eb5;
-  --acc-w0-c3: #ffb052;
+  /* 0 · Atelier Paper (ivory, terracotta, Klein cobalt, sunlit ochre, sage celadon) */
+  --acc-w0-m0-r: #efe9df;
+  --acc-w0-m0-v: #cfc5b6;
+  --acc-w0-m1-r: #e35d3b;
+  --acc-w0-m1-v: #a83720;
+  --acc-w0-m2-r: #285ce8;
+  --acc-w0-m2-v: #153399;
+  --acc-w0-m3-r: #edb04c;
+  --acc-w0-m3-v: #bd7924;
+  --acc-w0-m4-r: #66b896;
+  --acc-w0-m4-v: #31755b;
 
-  /* 1 · KLEUR Prism (IMG_1211: obsidian -> molten vermilion -> sunlit mint -> electric cyan) */
-  --acc-w1-c0: #110c10;
-  --acc-w1-c1: #ff5420;
-  --acc-w1-c2: #c4f7cd;
-  --acc-w1-c3: #22b4ff;
+  /* 1 · Dawn Silk (blush pearl, sunset coral, twilight periwinkle, warm apricot, soft orchid) */
+  --acc-w1-m0-r: #f5e4e8;
+  --acc-w1-m0-v: #cfb2be;
+  --acc-w1-m1-r: #f5766e;
+  --acc-w1-m1-v: #bd424a;
+  --acc-w1-m2-r: #697ef2;
+  --acc-w1-m2-v: #3640a8;
+  --acc-w1-m3-r: #f7b16a;
+  --acc-w1-m3-v: #c77538;
+  --acc-w1-m4-r: #c982f0;
+  --acc-w1-m4-v: #7c3ea8;
 
-  /* 2 · Glacier Glass (IMG_1210 + IMG_1205: abyssal navy -> cerulean -> misty aqua -> backlit ivory) */
-  --acc-w2-c0: #051626;
-  --acc-w2-c1: #0e78c2;
-  --acc-w2-c2: #63c9e0;
-  --acc-w2-c3: #f0f5ee;
+  /* 2 · Nordic Travertine (alabaster mist, glacial aqua, birch sand, fjord blue, slate mist) */
+  --acc-w2-m0-r: #ebf0ef;
+  --acc-w2-m0-v: #c4d0d4;
+  --acc-w2-m1-r: #79cad9;
+  --acc-w2-m1-v: #3b899e;
+  --acc-w2-m2-r: #ebaa7c;
+  --acc-w2-m2-v: #b57248;
+  --acc-w2-m3-r: #3f8cd4;
+  --acc-w2-m3-v: #1c538f;
+  --acc-w2-m4-r: #8ba7bf;
+  --acc-w2-m4-v: #4e6a85;
 
-  /* 3 · Liquid Prism (IMG_1214: obsidian -> Klein blue -> solar tangerine -> orchid) */
-  --acc-w3-c0: #070a18;
-  --acc-w3-c1: #125eff;
-  --acc-w3-c2: #ff7c1f;
-  --acc-w3-c3: #cf78ff;
+  /* 3 · Kyoto Washi (washi cream, persimmon, matcha moss, antique gold, wisteria) */
+  --acc-w3-m0-r: #f0eadb;
+  --acc-w3-m0-v: #cdc3ae;
+  --acc-w3-m1-r: #e06843;
+  --acc-w3-m1-v: #a13d22;
+  --acc-w3-m2-r: #6aad78;
+  --acc-w3-m2-v: #376e45;
+  --acc-w3-m3-r: #dfb95c;
+  --acc-w3-m3-v: #a68029;
+  --acc-w3-m4-r: #9982c2;
+  --acc-w3-m4-v: #5e4a87;
 
-  /* 4 · Meadow Light (IMG_1206 + IMG_1207: deep cypress -> emerald -> cerulean sky -> warm sun) */
-  --acc-w4-c0: #11301e;
-  --acc-w4-c1: #379e5b;
-  --acc-w4-c2: #2e9cff;
-  --acc-w4-c3: #f5d89e;
-
-  /* 5 · Velvet Horizon (IMG_1208 + Turrell: midnight violet -> orchid -> warm coral -> pearl gold) */
-  --acc-w5-c0: #1c1429;
-  --acc-w5-c1: #b858d9;
-  --acc-w5-c2: #f08b63;
-  --acc-w5-c3: #f5e2c6;
+  /* 4 · Dieter Monolith (warm concrete, signal vermilion, mineral cyan, graphite, travertine gold) */
+  --acc-w4-m0-r: #e3ded6;
+  --acc-w4-m0-v: #bfb8ad;
+  --acc-w4-m1-r: #e84f2a;
+  --acc-w4-m1-v: #a82d14;
+  --acc-w4-m2-r: #47b3cc;
+  --acc-w4-m2-v: #1e728a;
+  --acc-w4-m3-r: #424652;
+  --acc-w4-m3-v: #23262e;
+  --acc-w4-m4-r: #e0b675;
+  --acc-w4-m4-v: #a87e40;
 }
 
 @media (min-width: 40rem) {
