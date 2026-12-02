@@ -55,18 +55,21 @@ function parseCssColor(value: string): RgbColor {
   return { r: 20, g: 18, b: 16 };
 }
 
-function mixRgb(a: RgbColor, b: RgbColor, t: number, alpha = 1): string {
-  const k = Math.max(0, Math.min(1, t));
-  const r = Math.round(a.r + (b.r - a.r) * k);
-  const g = Math.round(a.g + (b.g - a.g) * k);
-  const bl = Math.round(a.b + (b.b - a.b) * k);
-  return alpha >= 0.999 ? `rgb(${r}, ${g}, ${bl})` : `rgba(${r}, ${g}, ${bl}, ${alpha.toFixed(3)})`;
+function rgbaOf(color: RgbColor, alpha: number): string {
+  return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(3)})`;
 }
+
+function easeInOutQuad(t: number): number {
+  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+}
+
+const FUSE_HOLD_MS = 360;
+const FUSE_PREVIEW_START_MS = 75;
 
 export const cleavePiece: PieceDefinition = {
   id: 'cleave',
   title: 'Cleave',
-  hint: 'Fling into a corner to spawn cubes · tap to split · hold to fuse',
+  hint: 'Tap a block to split · hold to fuse · drag to pack',
   theme: 'light',
 
   mount(context: PieceMountContext) {
@@ -95,14 +98,7 @@ export const cleavePiece: PieceDefinition = {
     const initH = Math.max(240, initRect.height || window.innerHeight);
 
     const physics = new CleavePhysics(initW, initH, getTopInset(), prefersReducedMotion());
-
-    let bracketRgb = parseCssColor(physics.palette.bracket);
-    let toneRgbs = physics.palette.tones.map(parseCssColor);
-
-    function syncPaletteRgb(): void {
-      bracketRgb = parseCssColor(physics.palette.bracket);
-      toneRgbs = physics.palette.tones.map(parseCssColor);
-    }
+    let inkRgb = parseCssColor(physics.palette.tones[0] ?? '');
 
     const sessions = new Map<number, PointerSession>();
     const handleButtons = new Map<number, HTMLButtonElement>();
@@ -123,70 +119,10 @@ export const cleavePiece: PieceDefinition = {
       ctx.fillStyle = physics.palette.ground;
       ctx.fillRect(0, 0, physics.width, physics.height);
 
-      const inkRgb = toneRgbs[0] ?? bracketRgb;
+      const preview = physics.fusePreview;
+      const easedPull = preview && !physics.reducedMotion ? easeInOutQuad(preview.progress) : 0;
 
-      // 1. Expanding rectangular shockwaves from struck corners
-      for (const w of physics.waves) {
-        const ease = 1 - Math.pow(1 - w.progress, 3);
-        const size = 26 + ease * 136 * w.strength;
-        const rx = w.dirX > 0 ? w.x : w.x - size;
-        const ry = w.dirY > 0 ? w.y : w.y - size;
-        const alpha = Math.pow(1 - w.progress, 1.45) * 0.52;
-        const toneRgb = toneRgbs[w.toneIndex % toneRgbs.length] ?? inkRgb;
-
-        ctx.save();
-        ctx.strokeStyle = mixRgb(toneRgb, toneRgb, 0, alpha);
-        ctx.lineWidth = Math.max(1, (2.4 - w.progress * 1.4) * Math.min(1.25, w.strength));
-        ctx.beginPath();
-        ctx.roundRect(rx, ry, size, size, 3);
-        ctx.stroke();
-
-        if (w.strength > 1.2) {
-          const innerSize = size * 0.64;
-          const irx = w.dirX > 0 ? w.x : w.x - innerSize;
-          const iry = w.dirY > 0 ? w.y : w.y - innerSize;
-          ctx.strokeStyle = mixRgb(toneRgb, toneRgb, 0, alpha * 0.48);
-          ctx.lineWidth = Math.max(0.9, 1.5 - w.progress * 0.8);
-          ctx.beginPath();
-          ctx.roundRect(irx, iry, innerSize, innerSize, 2.5);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      // 2. Architectural L-brackets in the four corner pockets
-      ctx.save();
-      ctx.lineCap = 'square';
-      ctx.lineJoin = 'miter';
-      ctx.lineWidth = 2.5;
-
-      for (const c of physics.corners) {
-        const outShift = c.proximity * 2.2 + c.recoil * 5.2;
-        const vx = Math.max(5, Math.min(physics.width - 5, c.x - c.dirX * outShift));
-        const vy = Math.max(
-          physics.topInset + 2,
-          Math.min(physics.height - 5, c.y - c.dirY * outShift),
-        );
-        const arm = 26 + c.proximity * 2.5 + Math.max(0, c.recoil) * 5;
-
-        const toneRgb = toneRgbs[c.toneIndex % toneRgbs.length] ?? inkRgb;
-        // Subtly deepen resting bracket on proximity anticipation, then flash full struck pigment
-        const baseColor: RgbColor = {
-          r: bracketRgb.r + (inkRgb.r - bracketRgb.r) * (c.proximity * 0.32),
-          g: bracketRgb.g + (inkRgb.g - bracketRgb.g) * (c.proximity * 0.32),
-          b: bracketRgb.b + (inkRgb.b - bracketRgb.b) * (c.proximity * 0.32),
-        };
-        ctx.strokeStyle = mixRgb(baseColor, toneRgb, c.flash);
-
-        ctx.beginPath();
-        ctx.moveTo(vx + c.dirX * arm, vy);
-        ctx.lineTo(vx, vy);
-        ctx.lineTo(vx, vy + c.dirY * arm);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // 3. Draw non-held blocks first, then held blocks on top with lifted tactile shadow
+      // Draw non-held blocks first, then held blocks on top with quiet tactile elevation
       for (let pass = 0; pass < 2; pass++) {
         for (const b of physics.blocks) {
           const isHeld = b.heldByPointer !== null;
@@ -194,20 +130,37 @@ export const cleavePiece: PieceDefinition = {
             continue;
           }
 
-          const sx = b.pop * b.deform;
-          const sy = b.pop / b.deform;
+          let visualDx = 0;
+          let visualDy = 0;
+          let holdCompression = 1;
+          if (preview && easedPull > 0) {
+            if (b.id === preview.partnerId) {
+              // Neighbor leans magnetically toward the held slab to close the mortar seam
+              const shift = physics.gap * 0.72 * easedPull;
+              visualDx = preview.dirX * shift;
+              visualDy = preview.dirY * shift;
+            } else if (b.id === preview.heldId) {
+              const shift = physics.gap * 0.28 * easedPull;
+              visualDx = -preview.dirX * shift;
+              visualDy = -preview.dirY * shift;
+              holdCompression = 1 - 0.012 * easedPull;
+            }
+          }
+
+          const sx = b.pop * b.deform * holdCompression;
+          const sy = (b.pop / b.deform) * holdCompression;
           const drawW = Math.max(6, b.w * sx);
           const drawH = Math.max(6, b.h * sy);
-          const x = b.x - drawW * 0.5;
-          const y = b.y - drawH * 0.5;
+          const x = b.x + visualDx - drawW * 0.5;
+          const y = b.y + visualDy - drawH * 0.5;
           const r = Math.min(3, Math.min(drawW, drawH) * 0.16);
 
           if (isHeld) {
             ctx.save();
-            ctx.shadowColor = mixRgb(inkRgb, inkRgb, 0, 0.18);
+            ctx.shadowColor = rgbaOf(inkRgb, 0.14);
             ctx.shadowBlur = 14;
             ctx.shadowOffsetX = 0;
-            ctx.shadowOffsetY = 6;
+            ctx.shadowOffsetY = 5;
           }
 
           ctx.fillStyle = physics.palette.tones[b.toneIndex % physics.palette.tones.length];
@@ -241,7 +194,7 @@ export const cleavePiece: PieceDefinition = {
           btn.dataset.blockId = String(b.id);
 
           btn.addEventListener('keydown', (event: KeyboardEvent) => {
-            physics.stopAutoPlay();
+            physics.cancelOpeningCleave();
             const target = physics.blocks.find((item) => item.id === b.id);
             if (!target) return;
 
@@ -265,26 +218,26 @@ export const cleavePiece: PieceDefinition = {
               return;
             }
 
-            const step = event.shiftKey ? 90 : 42;
+            const step = event.shiftKey ? 48 : 24;
             let moved = false;
             if (event.key === 'ArrowLeft') {
-              target.vx -= step * 12;
+              target.vx -= step * 10;
               moved = true;
             } else if (event.key === 'ArrowRight') {
-              target.vx += step * 12;
+              target.vx += step * 10;
               moved = true;
             } else if (event.key === 'ArrowUp') {
-              target.vy -= step * 12;
+              target.vy -= step * 10;
               moved = true;
             } else if (event.key === 'ArrowDown') {
-              target.vy += step * 12;
+              target.vy += step * 10;
               moved = true;
             }
 
             if (moved) {
               event.preventDefault();
               physics.modified = true;
-              physics.wake(1.4);
+              physics.wake(1.2);
               ensureRunning();
             }
           });
@@ -322,11 +275,30 @@ export const cleavePiece: PieceDefinition = {
       rafId = window.requestAnimationFrame(tick);
     }
 
+    function updateActiveFusePreview(now: number): void {
+      let updated = false;
+      for (const s of sessions.values()) {
+        if (s.block && !s.fusedDuringHold && s.travel < 7) {
+          const heldMs = now - s.downTime;
+          if (heldMs > FUSE_PREVIEW_START_MS) {
+            const p = (heldMs - FUSE_PREVIEW_START_MS) / (FUSE_HOLD_MS - FUSE_PREVIEW_START_MS);
+            physics.updateFusePreview(s.block, p);
+            updated = true;
+            break;
+          }
+        }
+      }
+      if (!updated && physics.fusePreview !== null) {
+        physics.clearFusePreview();
+      }
+    }
+
     function tick(now: number): void {
       const dt = (now - lastTime) / 1000;
       lastTime = now;
 
       physics.reducedMotion = prefersReducedMotion();
+      updateActiveFusePreview(now);
       physics.step(dt);
       draw();
       syncHandles();
@@ -361,8 +333,7 @@ export const cleavePiece: PieceDefinition = {
         return;
       }
 
-      // Yield auto-play immediately on the exact frame of user input
-      physics.stopAutoPlay();
+      physics.cancelOpeningCleave();
 
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
@@ -400,7 +371,7 @@ export const cleavePiece: PieceDefinition = {
         session.offsetX = hit.x - px;
         session.offsetY = hit.y - py;
 
-        // Stationary press-and-hold fuses the block with its closest neighbor
+        // Stationary press-and-hold magnetically draws the closest neighbor in, then welds
         session.holdTimer = window.setTimeout(() => {
           if (session.travel < 7 && session.block) {
             const merged = physics.fuseWithNearestNeighbor(session.block);
@@ -415,7 +386,7 @@ export const cleavePiece: PieceDefinition = {
               ensureRunning();
             }
           }
-        }, 360);
+        }, FUSE_HOLD_MS);
       }
 
       sessions.set(event.pointerId, session);
@@ -443,10 +414,11 @@ export const cleavePiece: PieceDefinition = {
 
       if (session.travel >= 7) {
         window.clearTimeout(session.holdTimer);
+        physics.clearFusePreview();
       }
 
-      session.vx = session.vx * 0.35 + (dx / dtSec) * 0.65;
-      session.vy = session.vy * 0.35 + (dy / dtSec) * 0.65;
+      session.vx = session.vx * 0.4 + (dx / dtSec) * 0.6;
+      session.vy = session.vy * 0.4 + (dy / dtSec) * 0.6;
 
       if (session.block) {
         physics.dragBlock(
@@ -471,6 +443,7 @@ export const cleavePiece: PieceDefinition = {
       if (!session) return;
       window.clearTimeout(session.holdTimer);
       sessions.delete(event.pointerId);
+      physics.clearFusePreview();
 
       const now = performance.now();
       const elapsed = now - session.downTime;
@@ -484,15 +457,15 @@ export const cleavePiece: PieceDefinition = {
           if (physics.cleaveBlock(block, session.startX, session.startY)) {
             announce('Split block');
           }
-        } else if (idleMs > 90 || cancelled) {
+        } else if (idleMs > 80 || cancelled) {
           physics.releaseBlock(block, 0, 0);
         } else {
-          // Boost throw velocity (1.12x, clamped to 1950 px/s) so flicks reach all 4 corners
-          let vx = session.vx * 1.12;
-          let vy = session.vy * 1.12;
+          // Weighted calm glide across paper, clamped to 1150 px/s preserving exact throw angle
+          let vx = session.vx * 0.85;
+          let vy = session.vy * 0.85;
           const speed = Math.hypot(vx, vy);
-          if (speed > 1950) {
-            const scale = 1950 / speed;
+          if (speed > 1150) {
+            const scale = 1150 / speed;
             vx *= scale;
             vy *= scale;
           }
@@ -512,14 +485,14 @@ export const cleavePiece: PieceDefinition = {
     }
 
     function onWheel(): void {
-      physics.stopAutoPlay();
+      physics.cancelOpeningCleave();
     }
 
     function onWindowKeyDown(event: KeyboardEvent): void {
       if (event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
-      physics.stopAutoPlay();
+      physics.cancelOpeningCleave();
     }
 
     canvas.addEventListener('pointerdown', onPointerDown);
@@ -557,7 +530,7 @@ export const cleavePiece: PieceDefinition = {
         delete canvas.dataset.cursor;
         physics.reducedMotion = prefersReducedMotion();
         physics.reset();
-        syncPaletteRgb();
+        inkRgb = parseCssColor(physics.palette.tones[0] ?? '');
         draw();
         syncHandles();
         ensureRunning();

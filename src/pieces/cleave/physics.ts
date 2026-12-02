@@ -1,6 +1,5 @@
 export interface CleavePalette {
   ground: string;
-  bracket: string;
   tones: string[];
 }
 
@@ -15,7 +14,7 @@ export interface CleaveBlock {
   /** Elastic aspect deformation (>1 wider/shorter, <1 narrower/taller), area-preserving */
   deform: number;
   deformVel: number;
-  /** Scale pop on split, fuse, or corner spawn */
+  /** Scale pop on split or fuse */
   pop: number;
   popVel: number;
   toneIndex: number;
@@ -24,32 +23,16 @@ export interface CleaveBlock {
   /** Target position while dragged so 8-substep solver prevents tunneling */
   heldTargetX: number;
   heldTargetY: number;
-  /** 4-bit mask locking a corner pocket until this block exits the 95px re-arm radius */
-  cornerLockMask: number;
 }
 
-export interface CornerPocket {
-  index: 0 | 1 | 2 | 3;
-  x: number;
-  y: number;
-  dirX: 1 | -1; // Inward X normal (+1 on left corners, -1 on right corners)
-  dirY: 1 | -1; // Inward Y normal (+1 on top corners, -1 on bottom corners)
-  flash: number;      // 0..1 pigment flash envelope
-  recoil: number;     // Spring kick on the L-bracket
-  proximity: number;  // 0..1 anticipation as a block nears the pocket
-  toneIndex: number;  // Pigment of last striking block
-  cooldown: number;
-}
-
-export interface CornerWave {
-  cornerIndex: 0 | 1 | 2 | 3;
-  x: number;
-  y: number;
-  dirX: 1 | -1;
-  dirY: 1 | -1;
-  progress: number;   // 0..1 expansion envelope
-  toneIndex: number;
-  strength: number;
+export interface FusePreview {
+  heldId: number;
+  partnerId: number;
+  /** 0..1 eased pull progress during the press-and-hold beat */
+  progress: number;
+  /** Direction vector from partner toward held block */
+  dirX: number;
+  dirY: number;
 }
 
 interface StageBounds {
@@ -63,20 +46,15 @@ const TONE_NAMES = ['ink', 'vermilion', 'stone', 'cobalt', 'ochre', 'jade'] as c
 
 const SUBSTEPS = 8;
 const SOLVER_PASSES = 14;
-const BLOCK_RESTITUTION = 0.54;
-const WALL_RESTITUTION = 0.62;
-const MAGNET_KX = 4.2;
-const MAGNET_KY = 4.8;
-const DAMP_RATE = 3.1;
-const ESCAPE_SPEED = 460;
-const MAX_SPEED = 2400;
+const BLOCK_RESTITUTION = 0.22;
+const WALL_RESTITUTION = 0.25;
+const MAGNET_KX = 2.8;
+const MAGNET_KY = 3.4;
+const ESCAPE_SPEED = 680;
+const MAX_SPEED = 1450;
 
-const CORNER_TRIGGER_RADIUS = 44;
-const CORNER_REARM_RADIUS = 95;
-const CORNER_PROXIMITY_FAR = 165;
-const CORNER_COOLDOWN = 0.2;
-const CHAIN_WINDOW = 2.0;
-const MEGA_FUSE_THRESHOLD = 44;
+const EDGE_ALIGN_RANGE = 16;
+const EDGE_ALIGN_GAIN = 14;
 
 const WALL_LEFT = 1;
 const WALL_RIGHT = 2;
@@ -88,7 +66,6 @@ export function readCleavePalette(): CleavePalette {
   const token = (name: string) => s.getPropertyValue(name).trim();
   return {
     ground: token('--cleave-ground'),
-    bracket: token('--cleave-bracket'),
     tones: [
       token('--cleave-ink'),
       token('--cleave-vermilion'),
@@ -120,26 +97,15 @@ export class CleavePhysics {
   reducedMotion = false;
 
   blocks: CleaveBlock[] = [];
-  corners: CornerPocket[] = [];
-  waves: CornerWave[] = [];
   palette: CleavePalette;
   modified = false;
-  autoPlayActive = true;
-  totalCornerHits = 0;
-  totalMegaFuses = 0;
+  fusePreview: FusePreview | null = null;
 
   private nextId = 1;
   private seedIndex = 0;
   private settleTimer = 0;
-  private rng = createRng(SEEDS[0] ^ 0x51a7c3);
-  private cornerRecoilVel: [number, number, number, number] = [0, 0, 0, 0];
-  private chainTimer = 0;
-  private chainCount = 0;
-  private lastCornerIndex = -1;
-  private autoPlayTimer = 0.65;
-  private autoPlayStepIndex = 0;
-  private autoCornerIndex = 0;
-  private userHasInteracted = false;
+  /** Single quiet opening cleave on fresh load; canceled immediately on user input */
+  private openingCleaveTimer: number | null = 0.55;
   private supportBuf = new Uint8Array(64);
 
   constructor(width: number, height: number, topInset: number, reducedMotion: boolean) {
@@ -149,57 +115,28 @@ export class CleavePhysics {
     this.reducedMotion = reducedMotion;
     this.gap = this.width < 520 ? 4 : 6;
     this.palette = readCleavePalette();
-    this.autoPlayActive = !reducedMotion;
-    this.initCorners();
+    this.openingCleaveTimer = reducedMotion ? null : 0.55;
     this.buildInitial(SEEDS[0]);
   }
 
   getStageBounds(): StageBounds {
-    const minX = 14;
+    const minX = 12;
     const minY = this.topInset + 8;
-    const maxX = Math.max(minX + 64, this.width - 14);
-    const maxY = Math.max(minY + 64, this.height - 14);
+    const maxX = Math.max(minX + 64, this.width - 12);
+    const maxY = Math.max(minY + 64, this.height - 12);
     return { minX, minY, maxX, maxY };
-  }
-
-  private initCorners(): void {
-    const { minX, minY, maxX, maxY } = this.getStageBounds();
-    this.corners = [
-      { index: 0, x: minX, y: minY, dirX: 1, dirY: 1, flash: 0, recoil: 0, proximity: 0, toneIndex: 1, cooldown: 0 },
-      { index: 1, x: maxX, y: minY, dirX: -1, dirY: 1, flash: 0, recoil: 0, proximity: 0, toneIndex: 3, cooldown: 0 },
-      { index: 2, x: minX, y: maxY, dirX: 1, dirY: -1, flash: 0, recoil: 0, proximity: 0, toneIndex: 4, cooldown: 0 },
-      { index: 3, x: maxX, y: maxY, dirX: -1, dirY: -1, flash: 0, recoil: 0, proximity: 0, toneIndex: 5, cooldown: 0 },
-    ];
-    this.cornerRecoilVel = [0, 0, 0, 0];
-  }
-
-  private syncCornerGeometry(): void {
-    const { minX, minY, maxX, maxY } = this.getStageBounds();
-    if (this.corners.length !== 4) {
-      this.initCorners();
-      return;
-    }
-    this.corners[0].x = minX;
-    this.corners[0].y = minY;
-    this.corners[1].x = maxX;
-    this.corners[1].y = minY;
-    this.corners[2].x = minX;
-    this.corners[2].y = maxY;
-    this.corners[3].x = maxX;
-    this.corners[3].y = maxY;
   }
 
   refreshPalette(): void {
     this.palette = readCleavePalette();
   }
 
-  stopAutoPlay(): void {
-    this.autoPlayActive = false;
-    this.userHasInteracted = true;
+  cancelOpeningCleave(): void {
+    this.openingCleaveTimer = null;
   }
 
   grabBlock(block: CleaveBlock, pointerId: number): void {
-    this.stopAutoPlay();
+    this.cancelOpeningCleave();
     block.heldByPointer = pointerId;
     block.heldTargetX = block.x;
     block.heldTargetY = block.y;
@@ -209,6 +146,7 @@ export class CleavePhysics {
 
   dragBlock(block: CleaveBlock, targetX: number, targetY: number, vx: number, vy: number): void {
     this.modified = true;
+    this.clearFusePreview();
     block.heldTargetX = targetX;
     block.heldTargetY = targetY;
     block.vx = vx;
@@ -221,6 +159,40 @@ export class CleavePhysics {
     block.heldTargetY = block.y;
     block.vx = vx;
     block.vy = vy;
+    if (this.fusePreview?.heldId === block.id) {
+      this.fusePreview = null;
+    }
+  }
+
+  updateFusePreview(block: CleaveBlock, progress: number): void {
+    const clamped = Math.max(0, Math.min(1, progress));
+    if (clamped <= 0.001) {
+      if (this.fusePreview?.heldId === block.id) {
+        this.fusePreview = null;
+      }
+      return;
+    }
+    const partner = this.findNearestFusePartner(block);
+    if (!partner) {
+      if (this.fusePreview?.heldId === block.id) {
+        this.fusePreview = null;
+      }
+      return;
+    }
+    const dx = block.x - partner.x;
+    const dy = block.y - partner.y;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    this.fusePreview = {
+      heldId: block.id,
+      partnerId: partner.id,
+      progress: clamped,
+      dirX: dx / len,
+      dirY: dy / len,
+    };
+  }
+
+  clearFusePreview(): void {
+    this.fusePreview = null;
   }
 
   resize(width: number, height: number, topInset: number): void {
@@ -232,7 +204,6 @@ export class CleavePhysics {
     this.height = Math.max(240, height);
     this.topInset = topInset;
     this.gap = this.width < 520 ? 4 : 6;
-    this.syncCornerGeometry();
 
     const nextBounds = this.getStageBounds();
     const nextCenterX = (nextBounds.minX + nextBounds.maxX) * 0.5;
@@ -258,18 +229,9 @@ export class CleavePhysics {
     if (!this.modified) {
       this.seedIndex = (this.seedIndex + 1) % SEEDS.length;
     }
+    this.cancelOpeningCleave();
+    this.clearFusePreview();
     this.refreshPalette();
-    this.waves = [];
-    this.chainTimer = 0;
-    this.chainCount = 0;
-    this.lastCornerIndex = -1;
-    this.totalCornerHits = 0;
-    this.totalMegaFuses = 0;
-    this.autoPlayTimer = 0.7;
-    this.autoPlayStepIndex = 0;
-    this.autoCornerIndex = this.seedIndex % 4;
-    this.autoPlayActive = !this.reducedMotion && !this.userHasInteracted;
-    this.initCorners();
     this.buildInitial(SEEDS[this.seedIndex]);
   }
 
@@ -278,16 +240,11 @@ export class CleavePhysics {
   }
 
   isAwake(): boolean {
-    if (this.autoPlayActive && !this.reducedMotion) {
+    if (this.openingCleaveTimer !== null || this.fusePreview !== null) {
       return true;
     }
-    if (this.settleTimer > 0.001 || this.waves.length > 0 || this.chainTimer > 0.001) {
+    if (this.settleTimer > 0.001) {
       return true;
-    }
-    for (const c of this.corners) {
-      if (c.flash > 0.002 || Math.abs(c.recoil) > 0.002 || c.proximity > 0.002 || c.cooldown > 0.001) {
-        return true;
-      }
     }
     for (const b of this.blocks) {
       if (
@@ -305,20 +262,16 @@ export class CleavePhysics {
 
   private buildInitial(seed: number): void {
     const rng = createRng(seed);
-    this.rng = createRng(seed ^ 0x51a7c3);
     this.blocks = [];
     this.nextId = 1;
     this.modified = false;
-    this.syncCornerGeometry();
 
-    const { minX, minY, maxX, maxY } = this.getStageBounds();
-    const stageW = maxX - minX;
-    const stageH = maxY - minY;
+    const availH = Math.max(180, this.height - this.topInset - 24);
     const isNarrow = this.width < 620;
-    const clusterW = Math.round(stageW * (isNarrow ? 0.78 : 0.7));
-    const clusterH = Math.round(stageH * (isNarrow ? 0.7 : 0.72));
-    const cx = (minX + maxX) * 0.5;
-    const cy = (minY + maxY) * 0.5;
+    const clusterW = Math.round(this.width * (isNarrow ? 0.84 : 0.72));
+    const clusterH = Math.round(availH * (isNarrow ? 0.78 : 0.76));
+    const cx = this.width * 0.5;
+    const cy = this.topInset + (this.height - this.topInset) * 0.5;
 
     interface SubRect {
       x: number;
@@ -390,19 +343,18 @@ export class CleavePhysics {
         vy: 0,
         deform: 1,
         deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.94,
+        pop: this.reducedMotion ? 1 : 0.96,
         popVel: 0,
         toneIndex,
         name: TONE_NAMES[toneIndex],
         heldByPointer: null,
         heldTargetX: r.x,
         heldTargetY: r.y,
-        cornerLockMask: 0,
       });
     }
 
     this.solveCollisions(SOLVER_PASSES, false);
-    this.wake(this.reducedMotion ? 0.05 : 0.65);
+    this.wake(this.reducedMotion ? 0.05 : 0.8);
   }
 
   findBlockAt(x: number, y: number, pad = 0): CleaveBlock | null {
@@ -423,6 +375,24 @@ export class CleavePhysics {
     return candidates[(this.nextId * 7) % candidates.length];
   }
 
+  /** Quiet outward breath so immediate neighbors absorb a cleave and settle back in */
+  private emitCleaveRipple(cx: number, cy: number, radius: number, excludeA: number, excludeB: number): void {
+    if (this.reducedMotion) return;
+    for (const b of this.blocks) {
+      if (b.id === excludeA || b.id === excludeB || b.heldByPointer !== null) continue;
+      const dx = b.x - cx;
+      const dy = b.y - cy;
+      const d = Math.hypot(dx, dy);
+      if (d > 1 && d < radius) {
+        const falloff = (radius - d) / radius;
+        const massScale = Math.min(1.5, 5200 / Math.max(1800, b.w * b.h));
+        const pulse = 68 * falloff * massScale;
+        b.vx += (dx / d) * pulse;
+        b.vy += (dy / d) * pulse;
+      }
+    }
+  }
+
   cleaveBlock(block: CleaveBlock, tapX: number, tapY: number): boolean {
     const idx = this.blocks.indexOf(block);
     if (idx === -1) {
@@ -431,9 +401,9 @@ export class CleavePhysics {
 
     const minSplittable = 30;
     if ((block.w < minSplittable && block.h < minSplittable) || this.blocks.length >= 96) {
-      // Too small to split further: give a playful rubbery bounce instead
+      // Too small to split further: give a gentle tactile bounce instead
       if (!this.reducedMotion) {
-        block.popVel += 3.2;
+        block.popVel += 2.6;
       }
       this.wake(0.6);
       return false;
@@ -444,6 +414,7 @@ export class CleavePhysics {
 
     const g = this.gap;
     const splitVert = block.w >= block.h * 0.95;
+    const rippleRadius = Math.hypot(block.w, block.h) * 0.78 + 72;
 
     if (splitVert) {
       const rawT = (tapX - (block.x - block.w * 0.5)) / block.w;
@@ -451,7 +422,7 @@ export class CleavePhysics {
       const w1 = Math.max(14, (block.w - g) * ratio);
       const w2 = Math.max(14, block.w - g - w1);
       const toneB = this.pickContrastingTone(block.toneIndex);
-      const kick = this.reducedMotion ? 20 : 210;
+      const kick = this.reducedMotion ? 16 : 148;
       const x1 = block.x - block.w * 0.5 + w1 * 0.5;
       const x2 = block.x + block.w * 0.5 - w2 * 0.5;
 
@@ -461,18 +432,17 @@ export class CleavePhysics {
         y: block.y,
         w: w1,
         h: block.h,
-        vx: -kick,
+        vx: -kick * (w2 / (w1 + w2) + 0.45),
         vy: 0,
-        deform: this.reducedMotion ? 1 : 0.94,
+        deform: this.reducedMotion ? 1 : 0.95,
         deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.92,
+        pop: this.reducedMotion ? 1 : 0.94,
         popVel: 0,
         toneIndex: w1 >= w2 ? block.toneIndex : toneB,
         name: TONE_NAMES[w1 >= w2 ? block.toneIndex : toneB],
         heldByPointer: null,
         heldTargetX: x1,
         heldTargetY: block.y,
-        cornerLockMask: block.cornerLockMask,
       };
 
       const right: CleaveBlock = {
@@ -481,28 +451,28 @@ export class CleavePhysics {
         y: block.y,
         w: w2,
         h: block.h,
-        vx: kick,
+        vx: kick * (w1 / (w1 + w2) + 0.45),
         vy: 0,
-        deform: this.reducedMotion ? 1 : 0.94,
+        deform: this.reducedMotion ? 1 : 0.95,
         deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.92,
+        pop: this.reducedMotion ? 1 : 0.94,
         popVel: 0,
         toneIndex: w1 >= w2 ? toneB : block.toneIndex,
         name: TONE_NAMES[w1 >= w2 ? toneB : block.toneIndex],
         heldByPointer: null,
         heldTargetX: x2,
         heldTargetY: block.y,
-        cornerLockMask: block.cornerLockMask,
       };
 
       this.blocks.push(left, right);
+      this.emitCleaveRipple(block.x, block.y, rippleRadius, left.id, right.id);
     } else {
       const rawT = (tapY - (block.y - block.h * 0.5)) / block.h;
       const ratio = Math.max(0.25, Math.min(0.75, rawT));
       const h1 = Math.max(14, (block.h - g) * ratio);
       const h2 = Math.max(14, block.h - g - h1);
       const toneB = this.pickContrastingTone(block.toneIndex);
-      const kick = this.reducedMotion ? 20 : 210;
+      const kick = this.reducedMotion ? 16 : 148;
       const y1 = block.y - block.h * 0.5 + h1 * 0.5;
       const y2 = block.y + block.h * 0.5 - h2 * 0.5;
 
@@ -513,17 +483,16 @@ export class CleavePhysics {
         w: block.w,
         h: h1,
         vx: 0,
-        vy: -kick,
-        deform: this.reducedMotion ? 1 : 1.06,
+        vy: -kick * (h2 / (h1 + h2) + 0.45),
+        deform: this.reducedMotion ? 1 : 1.05,
         deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.92,
+        pop: this.reducedMotion ? 1 : 0.94,
         popVel: 0,
         toneIndex: h1 >= h2 ? block.toneIndex : toneB,
         name: TONE_NAMES[h1 >= h2 ? block.toneIndex : toneB],
         heldByPointer: null,
         heldTargetX: block.x,
         heldTargetY: y1,
-        cornerLockMask: block.cornerLockMask,
       };
 
       const bottom: CleaveBlock = {
@@ -533,28 +502,28 @@ export class CleavePhysics {
         w: block.w,
         h: h2,
         vx: 0,
-        vy: kick,
-        deform: this.reducedMotion ? 1 : 1.06,
+        vy: kick * (h1 / (h1 + h2) + 0.45),
+        deform: this.reducedMotion ? 1 : 1.05,
         deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.92,
+        pop: this.reducedMotion ? 1 : 0.94,
         popVel: 0,
         toneIndex: h1 >= h2 ? toneB : block.toneIndex,
         name: TONE_NAMES[h1 >= h2 ? toneB : block.toneIndex],
         heldByPointer: null,
         heldTargetX: block.x,
         heldTargetY: y2,
-        cornerLockMask: block.cornerLockMask,
       };
 
       this.blocks.push(top, bottom);
+      this.emitCleaveRipple(block.x, block.y, rippleRadius, top.id, bottom.id);
     }
 
     this.solveCollisions(SOLVER_PASSES, false);
-    this.wake(this.reducedMotion ? 0.35 : 1.5);
+    this.wake(this.reducedMotion ? 0.35 : 1.8);
     return true;
   }
 
-  fuseWithNearestNeighbor(block: CleaveBlock): CleaveBlock | null {
+  findNearestFusePartner(block: CleaveBlock): CleaveBlock | null {
     if (this.blocks.length <= 2) {
       return null;
     }
@@ -574,12 +543,18 @@ export class CleavePhysics {
         best = other;
       }
     }
+    return best;
+  }
 
+  fuseWithNearestNeighbor(block: CleaveBlock): CleaveBlock | null {
+    const best = this.findNearestFusePartner(block);
     if (!best) {
       return null;
     }
 
     this.modified = true;
+    this.clearFusePreview();
+
     const areaA = block.w * block.h;
     const areaB = best.w * best.h;
     const totalArea = areaA + areaB + this.gap * Math.min(block.w, block.h);
@@ -593,8 +568,8 @@ export class CleavePhysics {
 
     const aspect = Math.max(0.42, Math.min(2.4, spanX / Math.max(16, spanY)));
     const { minX, minY, maxX, maxY } = this.getStageBounds();
-    const maxW = Math.max(32, maxX - minX - 24);
-    const maxH = Math.max(32, maxY - minY - 24);
+    const maxW = Math.max(32, maxX - minX - 20);
+    const maxH = Math.max(32, maxY - minY - 20);
     const newW = Math.min(maxW, Math.max(24, Math.sqrt(totalArea * aspect)));
     const newH = Math.min(maxH, Math.max(24, totalArea / newW));
 
@@ -611,20 +586,19 @@ export class CleavePhysics {
       vy: 0,
       deform: 1,
       deformVel: 0,
-      pop: this.reducedMotion ? 1 : 1.08,
+      pop: this.reducedMotion ? 1 : 1.06,
       popVel: 0,
       toneIndex: dominant.toneIndex,
       name: dominant.name,
       heldByPointer: block.heldByPointer,
       heldTargetX: mx,
       heldTargetY: my,
-      cornerLockMask: block.cornerLockMask | best.cornerLockMask,
     };
 
-    this.blocks = this.blocks.filter((b) => b.id !== block.id && b.id !== best!.id);
+    this.blocks = this.blocks.filter((b) => b.id !== block.id && b.id !== best.id);
     this.blocks.push(merged);
     this.solveCollisions(SOLVER_PASSES, false);
-    this.wake(this.reducedMotion ? 0.35 : 1.5);
+    this.wake(this.reducedMotion ? 0.35 : 1.8);
     return merged;
   }
 
@@ -641,424 +615,114 @@ export class CleavePhysics {
       const reach = Math.hypot(b.w, b.h) * 0.44 + handRadius;
       if (d < reach && d > 0.1) {
         const falloff = (reach - d) / reach;
-        // Smaller tiles scatter briskly; heavy monoliths shift with stately weight
-        const invMass = Math.min(2.4, 2400 / Math.max(500, b.w * b.h));
-        b.vx += ((dx / d) * falloff * 145 + vx * 0.28 * falloff) * invMass;
-        b.vy += ((dy / d) * falloff * 145 + vy * 0.28 * falloff) * invMass;
+        // Smaller ceramic tiles glide briskly; heavy monoliths shift with stately stone weight
+        const invMass = Math.min(2.2, 2400 / Math.max(600, b.w * b.h));
+        b.vx += ((dx / d) * falloff * 130 + vx * 0.24 * falloff) * invMass;
+        b.vy += ((dy / d) * falloff * 130 + vy * 0.24 * falloff) * invMass;
       }
     }
-    this.wake(1.4);
+    this.wake(1.6);
   }
 
-  private sympatheticMegaFuse(): boolean {
-    const candidates = this.blocks.filter((b) => b.heldByPointer === null);
-    if (candidates.length < 5) {
-      return false;
-    }
+  /**
+   * Subtle edge-alignment magnetism: as blocks slow down and pack back toward center,
+   * smaller tiles gently align their edges flush with nearby larger slabs so every
+   * scatter self-composes back into a crisp architectural grid.
+   */
+  private applyEdgeAlignment(subDt: number, pullEnvelope: number): void {
+    const n = this.blocks.length;
+    if (n < 2 || pullEnvelope <= 0.01) return;
+    const g = this.gap;
 
-    const { minX, minY, maxX, maxY } = this.getStageBounds();
-    const cx = (minX + maxX) * 0.5;
-    const cy = (minY + maxY) * 0.5;
-    const stageW = maxX - minX;
-    const stageH = maxY - minY;
-    const stageArea = stageW * stageH;
+    for (let i = 0; i < n; i++) {
+      const A = this.blocks[i];
+      if (A.heldByPointer !== null) continue;
 
-    // Pick a small seed block near the center of the pack
-    let seed = candidates[0];
-    let bestScore = Infinity;
-    for (const b of candidates) {
-      const area = b.w * b.h;
-      const dist = Math.hypot(b.x - cx, b.y - cy);
-      const score = area * 0.6 + dist * 16;
-      if (score < bestScore) {
-        bestScore = score;
-        seed = b;
-      }
-    }
+      const speed = Math.hypot(A.vx, A.vy);
+      if (speed > 130) continue;
+      const slowFactor = 1 / (1 + speed / 38);
 
-    // Gather 3 closest small neighbors around the seed (total 4 blocks)
-    const others = candidates
-      .filter((b) => b.id !== seed.id)
-      .sort((a, b) => {
-        const distA = Math.hypot(a.x - seed.x, a.y - seed.y) + Math.sqrt(a.w * a.h) * 0.65;
-        const distB = Math.hypot(b.x - seed.x, b.y - seed.y) + Math.sqrt(b.w * b.h) * 0.65;
-        return distA - distB;
-      });
+      const mA = A.w * A.h;
+      const aLeft = A.x - A.w * 0.5;
+      const aRight = A.x + A.w * 0.5;
+      const aTop = A.y - A.h * 0.5;
+      const aBottom = A.y + A.h * 0.5;
 
-    const group = [seed, others[0], others[1], others[2]];
-    const groupIds = new Set(group.map((b) => b.id));
+      let bestErrX = 0;
+      let bestScoreX = Infinity;
+      let weightX = 0;
 
-    let totalBlockArea = 0;
-    for (const b of this.blocks) {
-      totalBlockArea += b.w * b.h;
-    }
-    const fillRatio = totalBlockArea / Math.max(1, stageArea);
-    // Compact slightly more when stage fill grows dense so corners can spawn forever
-    const compactFactor = fillRatio > 0.52 ? 0.62 : fillRatio > 0.44 ? 0.78 : 0.92;
+      let bestErrY = 0;
+      let bestScoreY = Infinity;
+      let weightY = 0;
 
-    let sumArea = 0;
-    let sumX = 0;
-    let sumY = 0;
-    let sumVx = 0;
-    let sumVy = 0;
-    let minLeft = Infinity;
-    let maxRight = -Infinity;
-    let minTop = Infinity;
-    let maxBottom = -Infinity;
-    let dominant = group[0];
+      for (let j = 0; j < n; j++) {
+        if (i === j) continue;
+        const B = this.blocks[j];
+        const edgeDx = Math.max(0, Math.abs(B.x - A.x) - (A.w + B.w) * 0.5);
+        const edgeDy = Math.max(0, Math.abs(B.y - A.y) - (A.h + B.h) * 0.5);
+        if (edgeDx > 44 || edgeDy > 44) continue;
 
-    for (const b of group) {
-      const a = b.w * b.h;
-      if (a > dominant.w * dominant.h) {
-        dominant = b;
-      }
-      sumArea += a;
-      sumX += b.x * a;
-      sumY += b.y * a;
-      sumVx += b.vx;
-      sumVy += b.vy;
-      minLeft = Math.min(minLeft, b.x - b.w * 0.5);
-      maxRight = Math.max(maxRight, b.x + b.w * 0.5);
-      minTop = Math.min(minTop, b.y - b.h * 0.5);
-      maxBottom = Math.max(maxBottom, b.y + b.h * 0.5);
-    }
+        const mB = B.w * B.h;
+        const anchorWeight = mB / (mA + mB);
 
-    const spanX = Math.max(24, maxRight - minLeft);
-    const spanY = Math.max(24, maxBottom - minTop);
-    const aspect = Math.max(0.58, Math.min(1.75, spanX / spanY));
-    const maxSlabW = Math.min(176, stageW * 0.28);
-    const maxSlabH = Math.min(176, stageH * 0.28);
-    const targetArea = Math.min(sumArea * compactFactor, maxSlabW * maxSlabH * 0.85);
-    const newW = Math.round(Math.max(32, Math.min(maxSlabW, Math.sqrt(targetArea * aspect))));
-    const newH = Math.round(Math.max(32, Math.min(maxSlabH, targetArea / newW)));
+        const bLeft = B.x - B.w * 0.5;
+        const bRight = B.x + B.w * 0.5;
+        const bTop = B.y - B.h * 0.5;
+        const bBottom = B.y + B.h * 0.5;
 
-    const mx = Math.max(minX + newW * 0.5, Math.min(maxX - newW * 0.5, sumX / sumArea));
-    const my = Math.max(minY + newH * 0.5, Math.min(maxY - newH * 0.5, sumY / sumArea));
-
-    const slab: CleaveBlock = {
-      id: this.nextId++,
-      x: mx,
-      y: my,
-      w: newW,
-      h: newH,
-      vx: (sumVx / group.length) * 0.35,
-      vy: (sumVy / group.length) * 0.35,
-      deform: 1,
-      deformVel: 0,
-      pop: this.reducedMotion ? 1 : 1.12,
-      popVel: 0,
-      toneIndex: dominant.toneIndex,
-      name: dominant.name,
-      heldByPointer: null,
-      heldTargetX: mx,
-      heldTargetY: my,
-      cornerLockMask: 0,
-    };
-
-    this.blocks = this.blocks.filter((b) => !groupIds.has(b.id));
-    this.blocks.push(slab);
-    this.totalMegaFuses++;
-    this.solveCollisions(SOLVER_PASSES, false);
-    this.wake(1.2);
-    return true;
-  }
-
-  private triggerCornerHit(block: CleaveBlock, corner: CornerPocket): void {
-    const { minX, minY, maxX, maxY } = this.getStageBounds();
-    const cx = (minX + maxX) * 0.5;
-    const cy = (minY + maxY) * 0.5;
-
-    corner.cooldown = CORNER_COOLDOWN;
-    corner.flash = 1.0;
-    corner.toneIndex = block.toneIndex;
-    if (!this.reducedMotion) {
-      corner.recoil = 1.0;
-      this.cornerRecoilVel[corner.index] = 5.5;
-    }
-
-    block.cornerLockMask |= 1 << corner.index;
-    this.totalCornerHits++;
-
-    // Chain-reaction scaling within a 2.0s window
-    if (this.chainTimer > 0) {
-      const crossBonus = this.lastCornerIndex !== corner.index ? 1 : 0;
-      this.chainCount = Math.min(5, this.chainCount + 1 + crossBonus * 0.5);
-    } else {
-      this.chainCount = 1;
-    }
-    this.chainTimer = CHAIN_WINDOW;
-    this.lastCornerIndex = corner.index;
-
-    const impactSpeed = Math.hypot(block.vx, block.vy);
-    let spawnCount = 2;
-    if (impactSpeed > 380) spawnCount++;
-    if (impactSpeed > 820 || this.chainCount >= 2) spawnCount++;
-    if (this.chainCount >= 3 || (impactSpeed > 1180 && this.chainCount >= 2)) spawnCount++;
-    spawnCount = Math.max(2, Math.min(5, spawnCount));
-
-    const strength = 1 + (spawnCount - 2) * 0.28;
-
-    // Emit expanding rectangular shockwave in the striking pigment
-    if (!this.reducedMotion) {
-      this.waves.push({
-        cornerIndex: corner.index,
-        x: corner.x,
-        y: corner.y,
-        dirX: corner.dirX,
-        dirY: corner.dirY,
-        progress: 0,
-        toneIndex: block.toneIndex,
-        strength,
-      });
-      if (this.waves.length > 16) {
-        this.waves.splice(0, this.waves.length - 16);
-      }
-    }
-
-    // Rebound striking block diagonally back into the center pack (~820 px/s)
-    if (block.heldByPointer === null) {
-      const toCenterX = cx - block.x;
-      const toCenterY = cy - block.y;
-      const toCenterLen = Math.max(1, Math.hypot(toCenterX, toCenterY));
-      const diagX = corner.dirX * Math.SQRT1_2;
-      const diagY = corner.dirY * Math.SQRT1_2;
-      const aimX = diagX * 0.65 + (toCenterX / toCenterLen) * 0.35 + (this.rng() - 0.5) * 0.16;
-      const aimY = diagY * 0.65 + (toCenterY / toCenterLen) * 0.35 + (this.rng() - 0.5) * 0.16;
-      const aimLen = Math.max(0.001, Math.hypot(aimX, aimY));
-      const reboundSpeed = this.reducedMotion
-        ? 260
-        : Math.max(760, Math.min(960, 820 + Math.min(140, impactSpeed * 0.1)));
-
-      block.vx = (aimX / aimLen) * reboundSpeed;
-      block.vy = (aimY / aimLen) * reboundSpeed;
-
-      // Step striker slightly inward so the corner fountain erupts cleanly behind/beside it
-      const clearDist = Math.min(28, Math.max(12, Math.min(block.w, block.h) * 0.25));
-      block.x = Math.max(
-        minX + block.w * 0.5,
-        Math.min(maxX - block.w * 0.5, block.x + corner.dirX * clearDist),
-      );
-      block.y = Math.max(
-        minY + block.h * 0.5,
-        Math.min(maxY - block.h * 0.5, block.y + corner.dirY * clearDist),
-      );
-
-      if (!this.reducedMotion) {
-        block.pop = 1.07;
-        block.popVel = 0;
-        block.deformVel += (this.rng() < 0.5 ? -1 : 1) * 1.1;
-      }
-    }
-
-    // Spawn 2..5 new cubes in a fanned inward arc (540..860 px/s, 20..36px side length)
-    const baseAngle = Math.atan2(corner.dirY, corner.dirX);
-    const fanSpread = Math.PI * 0.36;
-    const isTinyStage = maxX - minX < 360;
-
-    for (let k = 0; k < spawnCount; k++) {
-      const side = isTinyStage
-        ? 20 + Math.round(this.rng() * 10)
-        : 20 + Math.round(this.rng() * 16);
-      const frac = spawnCount === 1 ? 0 : k / (spawnCount - 1) - 0.5;
-      const angle = baseAngle + frac * fanSpread + (this.rng() - 0.5) * 0.08;
-      const speed = this.reducedMotion ? 220 : 540 + this.rng() * 320;
-      const ring = Math.floor(k / 2);
-      const radialOffset = 18 + side * 0.65 + ring * (side + this.gap + 4);
-      const rawX = corner.x + Math.cos(angle) * radialOffset;
-      const rawY = corner.y + Math.sin(angle) * radialOffset;
-      const sx = Math.max(minX + side * 0.5, Math.min(maxX - side * 0.5, rawX));
-      const sy = Math.max(minY + side * 0.5, Math.min(maxY - side * 0.5, rawY));
-
-      const toneIndex =
-        k === 0
-          ? block.toneIndex
-          : this.pickContrastingTone(block.toneIndex, k > 1 ? (block.toneIndex + k) % 6 : -1);
-
-      this.blocks.push({
-        id: this.nextId++,
-        x: sx,
-        y: sy,
-        w: side,
-        h: side,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        deform: 1,
-        deformVel: 0,
-        pop: this.reducedMotion ? 1 : 0.35,
-        popVel: this.reducedMotion ? 0 : 4.2,
-        toneIndex,
-        name: TONE_NAMES[toneIndex],
-        heldByPointer: null,
-        heldTargetX: sx,
-        heldTargetY: sy,
-        cornerLockMask: 1 << corner.index,
-      });
-    }
-
-    // Immediate static separation pass so newly spawned cubes never overlap
-    this.solveCollisions(SOLVER_PASSES, false);
-
-    // Sympathetic center mega-fuse whenever count exceeds 44 blocks (or tiny stage grows too dense)
-    const stageArea = Math.max(1, (maxX - minX) * (maxY - minY));
-    let fuseGuard = 0;
-    while (fuseGuard < 4) {
-      let totalArea = 0;
-      for (const b of this.blocks) totalArea += b.w * b.h;
-      const tooMany = this.blocks.length > MEGA_FUSE_THRESHOLD;
-      const tooDense = this.blocks.length >= 22 && totalArea / stageArea > 0.58;
-      if (!tooMany && !tooDense) {
-        break;
-      }
-      if (!this.sympatheticMegaFuse()) {
-        break;
-      }
-      fuseGuard++;
-    }
-
-    this.wake(2.2);
-  }
-
-  private checkCorners(subDt: number): void {
-    const proxLerp = 1 - Math.exp(-16 * subDt);
-    const maxNear: [number, number, number, number] = [0, 0, 0, 0];
-    const pendingHits: Array<{ block: CleaveBlock; corner: CornerPocket }> = [];
-
-    for (const c of this.corners) {
-      const bit = 1 << c.index;
-      let closestBlock: CleaveBlock | null = null;
-      let closestDist = Infinity;
-
-      for (const b of this.blocks) {
-        const outerX = b.x - c.dirX * b.w * 0.5;
-        const outerY = b.y - c.dirY * b.h * 0.5;
-        const dist = Math.hypot(outerX - c.x, outerY - c.y);
-
-        // Per-block re-arm once its outer corner exits the 95px radius
-        if ((b.cornerLockMask & bit) !== 0 && dist > CORNER_REARM_RADIUS) {
-          b.cornerLockMask &= ~bit;
-        }
-
-        if (dist < CORNER_PROXIMITY_FAR) {
-          const p = Math.max(
-            0,
-            Math.min(1, (CORNER_PROXIMITY_FAR - dist) / (CORNER_PROXIMITY_FAR - 24)),
-          );
-          if (p > maxNear[c.index]) {
-            maxNear[c.index] = p;
+        // Column alignment with vertically neighboring blocks
+        if (edgeDy < 20 && edgeDx < 18) {
+          const candsX = [
+            bLeft - aLeft,
+            bRight - aRight,
+            bRight + g - aLeft,
+            bLeft - g - aRight,
+          ];
+          for (let k = 0; k < 4; k++) {
+            const err = candsX[k];
+            const absErr = Math.abs(err);
+            if (absErr > 0.25 && absErr <= EDGE_ALIGN_RANGE) {
+              const score = absErr / (0.35 + anchorWeight);
+              if (score < bestScoreX) {
+                bestScoreX = score;
+                bestErrX = err;
+                weightX = anchorWeight;
+              }
+            }
           }
         }
 
-        if (
-          dist <= CORNER_TRIGGER_RADIUS &&
-          c.cooldown <= 0 &&
-          (b.cornerLockMask & bit) === 0 &&
-          dist < closestDist
-        ) {
-          closestDist = dist;
-          closestBlock = b;
+        // Row alignment with horizontally neighboring blocks
+        if (edgeDx < 20 && edgeDy < 18) {
+          const candsY = [
+            bTop - aTop,
+            bBottom - aBottom,
+            bBottom + g - aTop,
+            bTop - g - aBottom,
+          ];
+          for (let k = 0; k < 4; k++) {
+            const err = candsY[k];
+            const absErr = Math.abs(err);
+            if (absErr > 0.25 && absErr <= EDGE_ALIGN_RANGE) {
+              const score = absErr / (0.35 + anchorWeight);
+              if (score < bestScoreY) {
+                bestScoreY = score;
+                bestErrY = err;
+                weightY = anchorWeight;
+              }
+            }
+          }
         }
       }
 
-      c.proximity += (maxNear[c.index] - c.proximity) * proxLerp;
-      if (c.proximity < 0.002 && maxNear[c.index] === 0) {
-        c.proximity = 0;
+      if (bestErrX !== 0) {
+        A.vx += bestErrX * EDGE_ALIGN_GAIN * slowFactor * weightX * pullEnvelope * subDt;
       }
-
-      if (closestBlock) {
-        pendingHits.push({ block: closestBlock, corner: c });
+      if (bestErrY !== 0) {
+        A.vy += bestErrY * EDGE_ALIGN_GAIN * slowFactor * weightY * pullEnvelope * subDt;
       }
     }
-
-    for (const hit of pendingHits) {
-      if (hit.corner.cooldown <= 0 && this.blocks.includes(hit.block)) {
-        this.triggerCornerHit(hit.block, hit.corner);
-      }
-    }
-  }
-
-  private stepAutoPlay(dt: number): void {
-    if (!this.autoPlayActive || this.reducedMotion || this.blocks.length === 0) {
-      return;
-    }
-
-    this.autoPlayTimer -= dt;
-    if (this.autoPlayTimer > 0) {
-      return;
-    }
-
-    const moveType = this.autoPlayStepIndex % 5;
-    this.autoPlayStepIndex++;
-
-    // Alternate between corner slingshots (primary), cleaving a large slab, and fusing small tiles
-    if (moveType === 2 && this.blocks.length < 34) {
-      // Cleave one of the larger slabs
-      const splittable = this.blocks
-        .filter((b) => b.heldByPointer === null && Math.max(b.w, b.h) >= 58)
-        .sort((a, b) => b.w * b.h - a.w * a.h);
-      if (splittable.length > 0) {
-        const target = splittable[0];
-        const tapOffset = (this.autoPlayStepIndex % 2 === 0 ? -0.14 : 0.14);
-        this.cleaveBlock(target, target.x + target.w * tapOffset, target.y + target.h * tapOffset);
-        this.modified = false;
-        this.autoPlayTimer = 1.25;
-        return;
-      }
-    } else if (moveType === 4 && this.blocks.length > 16) {
-      // Fuse two small neighboring tiles near the center
-      const { minX, minY, maxX, maxY } = this.getStageBounds();
-      const cx = (minX + maxX) * 0.5;
-      const cy = (minY + maxY) * 0.5;
-      const smallNearCenter = this.blocks
-        .filter((b) => b.heldByPointer === null && b.w * b.h < 4200)
-        .sort(
-          (a, b) =>
-            Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy),
-        );
-      for (const candidate of smallNearCenter.slice(0, 5)) {
-        if (this.fuseWithNearestNeighbor(candidate)) {
-          this.modified = false;
-          this.autoPlayTimer = 1.2;
-          return;
-        }
-      }
-    }
-
-    // Slingshot the outermost block facing the next corner directly into the corner pocket
-    const corner = this.corners[this.autoCornerIndex % 4];
-    this.autoCornerIndex++;
-
-    let shooter: CleaveBlock | null = null;
-    let bestDist = Infinity;
-    for (const b of this.blocks) {
-      if (b.heldByPointer !== null) continue;
-      const outerX = b.x - corner.dirX * b.w * 0.5;
-      const outerY = b.y - corner.dirY * b.h * 0.5;
-      const d = Math.hypot(outerX - corner.x, outerY - corner.y);
-      // Prefer blocks outside the immediate corner pocket with clear line to the vertex
-      const penalty = d < 52 ? 400 : 0;
-      const sizePenalty = b.w * b.h > 28000 ? 120 : 0;
-      if (d + penalty + sizePenalty < bestDist) {
-        bestDist = d + penalty + sizePenalty;
-        shooter = b;
-      }
-    }
-
-    if (shooter) {
-      const targetX = corner.x + corner.dirX * (shooter.w * 0.5 + 2);
-      const targetY = corner.y + corner.dirY * (shooter.h * 0.5 + 2);
-      const dx = targetX - shooter.x;
-      const dy = targetY - shooter.y;
-      const dist = Math.max(1, Math.hypot(dx, dy));
-      // Enough speed to break the magnetic well cleanly and hit the corner pocket
-      const launchSpeed = Math.max(1180, Math.min(1760, dist * 3.8 + 420));
-      shooter.vx = (dx / dist) * launchSpeed;
-      shooter.vy = (dy / dist) * launchSpeed;
-      shooter.cornerLockMask &= ~(1 << corner.index);
-      shooter.deformVel += Math.abs(dx) > Math.abs(dy) ? 0.9 : -0.9;
-      this.wake(2.2);
-    }
-
-    this.autoPlayTimer = 1.55 + this.rng() * 0.35;
   }
 
   private solveCollisions(passes: number, applyVelocity: boolean): void {
@@ -1140,7 +804,7 @@ export class CleavePhysics {
           const blockAY = signY > 0 ? WALL_TOP : WALL_BOTTOM;
           const blockBY = signY > 0 ? WALL_BOTTOM : WALL_TOP;
 
-          // Propagate support across flush resting contacts before early-exit
+          // Propagate wall support across flush resting contacts
           if (ox <= 0 || oy <= 0) {
             if (oy > 0) {
               if ((support[i] & blockAX) !== 0) support[j] |= blockAX;
@@ -1222,8 +886,8 @@ export class CleavePhysics {
                 const imp = (1 + BLOCK_RESTITUTION) * relVx;
                 if (!heldA && !pinAX) A.vx += signX * imp * wA;
                 if (!heldB && !pinBX) B.vx -= signX * imp * wB;
-                if (p === 0 && !this.reducedMotion && Math.abs(relVx) > 160) {
-                  const kick = Math.min(1.1, Math.abs(relVx) * 0.0014);
+                if (p === 0 && !this.reducedMotion && Math.abs(relVx) > 200) {
+                  const kick = Math.min(0.65, Math.abs(relVx) * 0.0008);
                   A.deformVel -= kick * wA;
                   B.deformVel -= kick * wB;
                 }
@@ -1283,8 +947,8 @@ export class CleavePhysics {
                 const imp = (1 + BLOCK_RESTITUTION) * relVy;
                 if (!heldA && !pinAY) A.vy += signY * imp * wA;
                 if (!heldB && !pinBY) B.vy -= signY * imp * wB;
-                if (p === 0 && !this.reducedMotion && Math.abs(relVy) > 160) {
-                  const kick = Math.min(1.1, Math.abs(relVy) * 0.0014);
+                if (p === 0 && !this.reducedMotion && Math.abs(relVy) > 200) {
+                  const kick = Math.min(0.65, Math.abs(relVy) * 0.0008);
                   A.deformVel += kick * wA;
                   B.deformVel += kick * wB;
                 }
@@ -1296,49 +960,29 @@ export class CleavePhysics {
     }
   }
 
+  private performQuietOpeningCleave(): void {
+    // Pick the secondary ink anchor (index 1) so the hero vermilion monolith stays grounded
+    const candidate = this.blocks[1] ?? this.blocks[0];
+    if (!candidate) return;
+    this.cleaveBlock(candidate, candidate.x + candidate.w * 0.08, candidate.y - candidate.h * 0.06);
+    this.modified = false;
+  }
+
   step(rawDt: number): void {
     const dt = Math.min(0.032, Math.max(0.002, rawDt));
 
-    if (this.chainTimer > 0) {
-      this.chainTimer = Math.max(0, this.chainTimer - dt);
-      if (this.chainTimer === 0) {
-        this.chainCount = 0;
-        this.lastCornerIndex = -1;
-      }
-    }
-
-    // Step corner flash, recoil springs, and cooldowns
-    for (const c of this.corners) {
-      if (c.cooldown > 0) {
-        c.cooldown = Math.max(0, c.cooldown - dt);
-      }
-      if (c.flash > 0) {
-        c.flash = Math.max(0, c.flash - dt * 2.6);
-      }
+    // One unhurried opening cleave on fresh load, then total stillness until touched
+    if (this.openingCleaveTimer !== null) {
       if (this.reducedMotion) {
-        c.recoil = 0;
-        this.cornerRecoilVel[c.index] = 0;
+        this.openingCleaveTimer = null;
       } else {
-        const acc = -c.recoil * 260 - this.cornerRecoilVel[c.index] * 22;
-        this.cornerRecoilVel[c.index] += acc * dt;
-        c.recoil += this.cornerRecoilVel[c.index] * dt;
-        if (Math.abs(c.recoil) < 0.0015 && Math.abs(this.cornerRecoilVel[c.index]) < 0.01) {
-          c.recoil = 0;
-          this.cornerRecoilVel[c.index] = 0;
+        this.openingCleaveTimer -= dt;
+        if (this.openingCleaveTimer <= 0) {
+          this.openingCleaveTimer = null;
+          this.performQuietOpeningCleave();
         }
       }
     }
-
-    // Advance expanding corner shockwaves
-    for (let i = this.waves.length - 1; i >= 0; i--) {
-      this.waves[i].progress += dt * 2.25;
-      if (this.waves[i].progress >= 1) {
-        this.waves.splice(i, 1);
-      }
-    }
-
-    // Run autonomous corner-shot choreography until the user takes over
-    this.stepAutoPlay(dt);
 
     const anyHeld = this.blocks.some((b) => b.heldByPointer !== null);
     if (anyHeld) {
@@ -1347,7 +991,7 @@ export class CleavePhysics {
       this.settleTimer = Math.max(0, this.settleTimer - dt);
     }
 
-    // Elastic pop & deform springs per frame
+    // Calm elastic pop & deform springs per frame
     for (const b of this.blocks) {
       if (this.reducedMotion) {
         b.pop = 1;
@@ -1355,13 +999,13 @@ export class CleavePhysics {
         b.deform = 1;
         b.deformVel = 0;
       } else {
-        const popAcc = (1 - b.pop) * 240 - b.popVel * 22;
+        const popAcc = (1 - b.pop) * 210 - b.popVel * 22;
         b.popVel += popAcc * dt;
-        b.pop = Math.max(0.25, Math.min(1.18, b.pop + b.popVel * dt));
+        b.pop = Math.max(0.84, Math.min(1.12, b.pop + b.popVel * dt));
 
-        const defAcc = (1 - b.deform) * 210 - b.deformVel * 19;
+        const defAcc = (1 - b.deform) * 195 - b.deformVel * 20;
         b.deformVel += defAcc * dt;
-        b.deform = Math.max(0.92, Math.min(1.08, b.deform + b.deformVel * dt));
+        b.deform = Math.max(0.93, Math.min(1.07, b.deform + b.deformVel * dt));
       }
     }
 
@@ -1369,11 +1013,9 @@ export class CleavePhysics {
     const cx = (minX + maxX) * 0.5;
     const cy = (minY + maxY) * 0.5;
     const subDt = dt / SUBSTEPS;
-    const damp = Math.exp(-DAMP_RATE * subDt);
-    const pullEnvelope =
-      anyHeld || this.autoPlayActive ? 1 : Math.min(1, Math.max(0.25, this.settleTimer * 1.6));
+    const pullEnvelope = anyHeld ? 1 : Math.min(1, this.settleTimer * 1.4);
 
-    // 8-substep overlap-free magnetic + corner bumper integration
+    // 8-substep overlap-free weighted packing + edge-alignment integration
     for (let s = 0; s < SUBSTEPS; s++) {
       const heldFrac = 1 / (SUBSTEPS - s);
 
@@ -1388,13 +1030,16 @@ export class CleavePhysics {
           continue;
         }
 
-        // Speed-modulated magnetic center pull: fast throws escape cleanly to corners,
-        // then curve elastically back into the center pack as they decelerate
         const speed = Math.hypot(b.vx, b.vy);
         const pullScale = 1 / (1 + speed / ESCAPE_SPEED);
         b.vx += (cx - b.x) * MAGNET_KX * pullScale * pullEnvelope * subDt;
         b.vy += (cy - b.y) * MAGNET_KY * pullScale * pullEnvelope * subDt;
 
+        // Material-weighted damping: heavy stone monoliths glide with stately inertia;
+        // light ceramic tiles settle crisply without jitter
+        const areaNorm = Math.min(1, (b.w * b.h) / 55000);
+        const dampRate = 5.4 - areaNorm * 1.2;
+        const damp = Math.exp(-dampRate * subDt);
         b.vx *= damp;
         b.vy *= damp;
 
@@ -1409,11 +1054,14 @@ export class CleavePhysics {
         b.y += b.vy * subDt;
       }
 
+      if (!anyHeld) {
+        this.applyEdgeAlignment(subDt, pullEnvelope);
+      }
+
       this.solveCollisions(SOLVER_PASSES, true);
-      this.checkCorners(subDt);
     }
 
-    if (!anyHeld && !this.autoPlayActive && this.settleTimer <= 0.001) {
+    if (!anyHeld && this.settleTimer <= 0.001) {
       for (const b of this.blocks) {
         if (Math.abs(b.vx) < 1.2 && Math.abs(b.vy) < 1.2) {
           b.vx = 0;
