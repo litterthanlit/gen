@@ -78,6 +78,15 @@
   --accordion-amber: #f09a22;
   --accordion-cobalt: #2463cc;
   --accordion-jade: #1aa194;
+
+  /* Piece 03 · Fracture palette (monochrome basalt & crisp photographic plate) */
+  --fracture-ground: #fbfbfb;
+  --fracture-highlight: #e9e8e6;
+  --fracture-light: #a5a3a0;
+  --fracture-mid: #53524f;
+  --fracture-shadow: #171716;
+  --fracture-crevice: #060606;
+  --fracture-dust: #84827e;
 }
 
 @media (min-width: 40rem) {
@@ -142,6 +151,10 @@
   --control-bg: color-mix(in oklab, var(--surface-1) 84%, transparent);
   --control-bg-hover: var(--surface-2);
   --control-bg-active: var(--surface-3);
+}
+
+[data-theme="light"][data-piece="fracture"] {
+  --canvas: var(--fracture-ground);
 }
 
 @media (prefers-reduced-motion: reduce) {
