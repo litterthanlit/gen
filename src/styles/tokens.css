@@ -60,17 +60,29 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --press-scale: 0.98;
 
-  /* Piece 01 · Cleave palette (nocturnal slate & luminous fluted-glass light cores) */
-  --cleave-ground: #0b0e15;
-  --cleave-glass-dark: #111827;
-  --cleave-glass-mid: #2a3950;
-  --cleave-glass-light: #ebf1f8;
-  --cleave-terracotta: #db6448;
-  --cleave-ice: #8fb6df;
-  --cleave-amber: #e69a3f;
-  --cleave-cobalt: #4b84d8;
-  --cleave-jade: #34a394;
-  --cleave-rose: #cc5368;
+  /* Piece 01 · Cleave palette (nocturnal ground & 5 curated luminous light-field moods) */
+  --cleave-ground: #070a12;
+  --cleave-veil-light: #f4f7ff;
+
+  --cleave-m0-base: #0b132b;
+  --cleave-m0-a: #ff4f2e;
+  --cleave-m0-b: #ff9e4a;
+
+  --cleave-m1-base: #081229;
+  --cleave-m1-a: #1e64ff;
+  --cleave-m1-b: #5ce1ff;
+
+  --cleave-m2-base: #140f0c;
+  --cleave-m2-a: #ffaa1d;
+  --cleave-m2-b: #f04a24;
+
+  --cleave-m3-base: #07161a;
+  --cleave-m3-a: #16c79a;
+  --cleave-m3-b: #4ea8ff;
+
+  --cleave-m4-base: #100b24;
+  --cleave-m4-a: #f03e6f;
+  --cleave-m4-b: #4b61ff;
 
   /* Piece 02 · Accordion palette (darkroom carbon mortar & matte slabs) */
   --accordion-ground: #0a0908;
