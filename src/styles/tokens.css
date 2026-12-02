@@ -60,34 +60,57 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --press-scale: 0.98;
 
-  /* Piece 01 · Cleave palette (Turrell Ganzfeld fluid colour fields) */
-  --cleave-ground: #090814;
-  --cleave-rim: #fff5fb;
+  /* Piece 01 · Cleave palette (8 curated fluid light worlds from Cosmos inspo) */
+  --cleave-ground: #07080d;
+  --cleave-rim: #f7f8fc;
 
-  /* Mood 0 · Electric Violet -> Orchid Magenta -> Warm Peach (reference 1) */
-  --cleave-m0-outer: #4c32eb;
-  --cleave-m0-mid: #d948ff;
-  --cleave-m0-inner: #ff9e8a;
+  /* 0 · Liquid Prism (IMG_1214: obsidian -> Klein blue -> solar tangerine -> orchid) */
+  --cleave-m0-c0: #070a18;
+  --cleave-m0-c1: #125eff;
+  --cleave-m0-c2: #ff7c1f;
+  --cleave-m0-c3: #cf78ff;
 
-  /* Mood 1 · Warm Coral -> Luminous Violet -> Electric Ultramarine (reference 2) */
-  --cleave-m1-outer: #f58572;
-  --cleave-m1-mid: #7d36ff;
-  --cleave-m1-inner: #3429f0;
+  /* 1 · Aurora Portal (IMG_1213: deep indigo -> royal cobalt -> luminous rose -> sunset apricot) */
+  --cleave-m1-c0: #0a0b28;
+  --cleave-m1-c1: #2349f0;
+  --cleave-m1-c2: #ff62ba;
+  --cleave-m1-c3: #ffb154;
 
-  /* Mood 2 · Electric Cobalt -> Cerulean Glow -> Solar Peach */
-  --cleave-m2-outer: #2044e8;
-  --cleave-m2-mid: #3ec8ff;
-  --cleave-m2-inner: #ff9c73;
+  /* 2 · Glacier Glass (IMG_1210 + IMG_1205: abyssal navy -> cerulean -> misty aqua -> backlit ivory) */
+  --cleave-m2-c0: #051626;
+  --cleave-m2-c1: #0e7ac2;
+  --cleave-m2-c2: #63c9e0;
+  --cleave-m2-c3: #f0f5ee;
 
-  /* Mood 3 · Warm Tangerine -> Hot Rose -> Deep Indigo */
-  --cleave-m3-outer: #ff7e52;
-  --cleave-m3-mid: #f23d9c;
-  --cleave-m3-inner: #3c26e0;
+  /* 3 · KLEUR Spectrum (IMG_1211: obsidian -> molten vermilion -> sunlit mint -> electric cyan) */
+  --cleave-m3-c0: #120d10;
+  --cleave-m3-c1: #ff5722;
+  --cleave-m3-c2: #c8f7ce;
+  --cleave-m3-c3: #24b6ff;
 
-  /* Mood 4 · Deep Iris -> Luminous Aqua -> Warm Apricot */
-  --cleave-m4-outer: #3c2ae0;
-  --cleave-m4-mid: #28d9c0;
-  --cleave-m4-inner: #ffb38a;
+  /* 4 · Klein Void (IMG_1212 + IMG_1209: velvet black -> Yves Klein blue -> sky glow -> blush pearl) */
+  --cleave-m4-c0: #040714;
+  --cleave-m4-c1: #1334eb;
+  --cleave-m4-c2: #69b8ff;
+  --cleave-m4-c3: #f7e8e0;
+
+  /* 5 · Meadow Drift (IMG_1206 + IMG_1207: deep cypress -> emerald moss -> cerulean sky -> warm sunlight) */
+  --cleave-m5-c0: #123320;
+  --cleave-m5-c1: #389e5c;
+  --cleave-m5-c2: #2e9cff;
+  --cleave-m5-c3: #f5d89e;
+
+  /* 6 · Golden Ridge (IMG_1208: deep olive umber -> warm ochre gold -> peach sand -> pearl sky) */
+  --cleave-m6-c0: #1a1c12;
+  --cleave-m6-c1: #a88332;
+  --cleave-m6-c2: #e8b27c;
+  --cleave-m6-c3: #f0f3f5;
+
+  /* 7 · Turrell Ganzfeld (deep violet -> orchid magenta -> warm coral -> luminous peach) */
+  --cleave-m7-c0: #3a22e0;
+  --cleave-m7-c1: #d948ff;
+  --cleave-m7-c2: #ff8878;
+  --cleave-m7-c3: #ffe3d4;
 
   /* Piece 02 · Accordion palette (darkroom carbon mortar & matte slabs) */
   --accordion-ground: #0a0908;
