@@ -1,5 +1,6 @@
 import type { PieceDefinition, PieceMountContext } from '../../gallery/types.ts';
 import { CleavePhysics, type CleaveBlock } from './physics.ts';
+import { CleaveSound } from './sound.ts';
 
 interface PointerSession {
   pointerId: number;
@@ -17,6 +18,13 @@ interface PointerSession {
   lastMoveTime: number;
   holdTimer: number;
   fusedDuringHold: boolean;
+  slicedIds: Set<number>;
+}
+
+interface BladePoint {
+  x: number;
+  y: number;
+  life: number; // 1 -> 0
 }
 
 interface RgbColor {
@@ -69,7 +77,7 @@ const FUSE_PREVIEW_START_MS = 75;
 export const cleavePiece: PieceDefinition = {
   id: 'cleave',
   title: 'Cleave',
-  hint: 'Tap a block to split · hold to fuse · drag to pack',
+  hint: 'Swipe to slice · fling to break · hold to fuse',
   theme: 'light',
 
   mount(context: PieceMountContext) {
@@ -98,10 +106,19 @@ export const cleavePiece: PieceDefinition = {
     const initH = Math.max(240, initRect.height || window.innerHeight);
 
     const physics = new CleavePhysics(initW, initH, getTopInset(), prefersReducedMotion());
+    const sound = new CleaveSound();
+    sound.muted = prefersReducedMotion();
+    physics.audioHooks = {
+      onClack: (area, speed) => sound.playClack(area, speed),
+      onCleave: (area, fromSlam) => sound.playCleave(area, fromSlam),
+      onFuse: (area) => sound.playFuse(area),
+    };
+
     let inkRgb = parseCssColor(physics.palette.tones[0] ?? '');
 
     const sessions = new Map<number, PointerSession>();
     const handleButtons = new Map<number, HTMLButtonElement>();
+    const bladeTrail: BladePoint[] = [];
     let dpr = getDpr();
     let rafId = 0;
     let running = false;
@@ -122,7 +139,7 @@ export const cleavePiece: PieceDefinition = {
       const preview = physics.fusePreview;
       const easedPull = preview && !physics.reducedMotion ? easeInOutQuad(preview.progress) : 0;
 
-      // Draw non-held blocks first, then held blocks on top with quiet tactile elevation
+      // 1. Draw non-held blocks first, then held blocks on top with quiet tactile elevation
       for (let pass = 0; pass < 2; pass++) {
         for (const b of physics.blocks) {
           const isHeld = b.heldByPointer !== null;
@@ -135,7 +152,6 @@ export const cleavePiece: PieceDefinition = {
           let holdCompression = 1;
           if (preview && easedPull > 0) {
             if (b.id === preview.partnerId) {
-              // Neighbor leans magnetically toward the held slab to close the mortar seam
               const shift = physics.gap * 0.72 * easedPull;
               visualDx = preview.dirX * shift;
               visualDy = preview.dirY * shift;
@@ -157,7 +173,7 @@ export const cleavePiece: PieceDefinition = {
 
           if (isHeld) {
             ctx.save();
-            ctx.shadowColor = rgbaOf(inkRgb, 0.14);
+            ctx.shadowColor = rgbaOf(inkRgb, 0.16);
             ctx.shadowBlur = 14;
             ctx.shadowOffsetX = 0;
             ctx.shadowOffsetY = 5;
@@ -172,6 +188,26 @@ export const cleavePiece: PieceDefinition = {
             ctx.restore();
           }
         }
+      }
+
+      // 2. Razor-thin tapering ink blade trail during swipe-to-slice
+      if (bladeTrail.length >= 2 && !physics.reducedMotion) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = 1; i < bladeTrail.length; i++) {
+          const p0 = bladeTrail[i - 1];
+          const p1 = bladeTrail[i];
+          const life = Math.min(p0.life, p1.life);
+          if (life <= 0.01) continue;
+          ctx.strokeStyle = rgbaOf(inkRgb, life * 0.58);
+          ctx.lineWidth = 0.8 + life * 1.8;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
     }
 
@@ -195,6 +231,7 @@ export const cleavePiece: PieceDefinition = {
 
           btn.addEventListener('keydown', (event: KeyboardEvent) => {
             physics.cancelOpeningCleave();
+            sound.unlock();
             const target = physics.blocks.find((item) => item.id === b.id);
             if (!target) return;
 
@@ -218,26 +255,26 @@ export const cleavePiece: PieceDefinition = {
               return;
             }
 
-            const step = event.shiftKey ? 48 : 24;
+            const step = event.shiftKey ? 78 : 34;
             let moved = false;
             if (event.key === 'ArrowLeft') {
-              target.vx -= step * 10;
+              target.vx -= step * 12;
               moved = true;
             } else if (event.key === 'ArrowRight') {
-              target.vx += step * 10;
+              target.vx += step * 12;
               moved = true;
             } else if (event.key === 'ArrowUp') {
-              target.vy -= step * 10;
+              target.vy -= step * 12;
               moved = true;
             } else if (event.key === 'ArrowDown') {
-              target.vy += step * 10;
+              target.vy += step * 12;
               moved = true;
             }
 
             if (moved) {
               event.preventDefault();
               physics.modified = true;
-              physics.wake(1.2);
+              physics.wake(1.6);
               ensureRunning();
             }
           });
@@ -293,17 +330,30 @@ export const cleavePiece: PieceDefinition = {
       }
     }
 
+    function stepBladeTrail(dt: number): void {
+      for (let i = bladeTrail.length - 1; i >= 0; i--) {
+        bladeTrail[i].life -= dt * 4.4;
+        if (bladeTrail[i].life <= 0) {
+          bladeTrail.splice(i, 1);
+        }
+      }
+    }
+
     function tick(now: number): void {
-      const dt = (now - lastTime) / 1000;
+      const dt = Math.min(0.032, Math.max(0.002, (now - lastTime) / 1000));
       lastTime = now;
 
-      physics.reducedMotion = prefersReducedMotion();
+      const reduced = prefersReducedMotion();
+      physics.reducedMotion = reduced;
+      sound.muted = reduced;
+
       updateActiveFusePreview(now);
+      stepBladeTrail(dt);
       physics.step(dt);
       draw();
       syncHandles();
 
-      if (physics.isAwake() || sessions.size > 0) {
+      if (physics.isAwake() || sessions.size > 0 || bladeTrail.length > 0) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         running = false;
@@ -334,6 +384,7 @@ export const cleavePiece: PieceDefinition = {
       }
 
       physics.cancelOpeningCleave();
+      sound.unlock();
 
       const bounds = getBounds();
       const px = event.clientX - bounds.left;
@@ -363,6 +414,7 @@ export const cleavePiece: PieceDefinition = {
         lastMoveTime: now,
         holdTimer: 0,
         fusedDuringHold: false,
+        slicedIds: new Set<number>(),
       };
 
       if (hit && hit.heldByPointer === null) {
@@ -387,6 +439,9 @@ export const cleavePiece: PieceDefinition = {
             }
           }
         }, FUSE_HOLD_MS);
+      } else {
+        bladeTrail.length = 0;
+        bladeTrail.push({ x: px, y: py, life: 1 });
       }
 
       sessions.set(event.pointerId, session);
@@ -417,8 +472,8 @@ export const cleavePiece: PieceDefinition = {
         physics.clearFusePreview();
       }
 
-      session.vx = session.vx * 0.4 + (dx / dtSec) * 0.6;
-      session.vy = session.vy * 0.4 + (dy / dtSec) * 0.6;
+      session.vx = session.vx * 0.35 + (dx / dtSec) * 0.65;
+      session.vy = session.vy * 0.35 + (dy / dtSec) * 0.65;
 
       if (session.block) {
         physics.dragBlock(
@@ -429,7 +484,22 @@ export const cleavePiece: PieceDefinition = {
           session.vy,
         );
       } else if (session.travel >= 4) {
-        physics.plow(px, py, session.vx, session.vy);
+        bladeTrail.push({ x: px, y: py, life: 1 });
+        if (bladeTrail.length > 28) {
+          bladeTrail.shift();
+        }
+        const sliced = physics.sliceSegment(
+          session.lastX,
+          session.lastY,
+          px,
+          py,
+          session.slicedIds,
+        );
+        if (sliced > 0) {
+          announce(sliced > 1 ? `Sliced ${sliced} blocks` : 'Split block');
+        } else {
+          physics.plow(px, py, session.vx, session.vy);
+        }
       }
 
       session.lastX = px;
@@ -457,15 +527,15 @@ export const cleavePiece: PieceDefinition = {
           if (physics.cleaveBlock(block, session.startX, session.startY)) {
             announce('Split block');
           }
-        } else if (idleMs > 80 || cancelled) {
+        } else if (idleMs > 90 || cancelled) {
           physics.releaseBlock(block, 0, 0);
         } else {
-          // Weighted calm glide across paper, clamped to 1150 px/s preserving exact throw angle
-          let vx = session.vx * 0.85;
-          let vy = session.vy * 0.85;
+          // Crisp cue-ball release (1.15x, clamped to 1850 px/s) for satisfying billiard breaks
+          let vx = session.vx * 1.15;
+          let vy = session.vy * 1.15;
           const speed = Math.hypot(vx, vy);
-          if (speed > 1150) {
-            const scale = 1150 / speed;
+          if (speed > 1850) {
+            const scale = 1850 / speed;
             vx *= scale;
             vy *= scale;
           }
@@ -473,7 +543,7 @@ export const cleavePiece: PieceDefinition = {
         }
       }
 
-      physics.wake(1.6);
+      physics.wake(1.8);
       ensureRunning();
       updateCursor(event.clientX, event.clientY);
     }
@@ -527,8 +597,10 @@ export const cleavePiece: PieceDefinition = {
           window.clearTimeout(s.holdTimer);
         }
         sessions.clear();
+        bladeTrail.length = 0;
         delete canvas.dataset.cursor;
         physics.reducedMotion = prefersReducedMotion();
+        sound.muted = physics.reducedMotion;
         physics.reset();
         inkRgb = parseCssColor(physics.palette.tones[0] ?? '');
         draw();
@@ -543,6 +615,7 @@ export const cleavePiece: PieceDefinition = {
         }
         window.removeEventListener('keydown', onWindowKeyDown);
         resizeObserver.disconnect();
+        sound.destroy();
         canvas.remove();
         anchorLayer.remove();
       },
