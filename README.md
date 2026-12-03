@@ -1,11 +1,12 @@
 # gen
 
-Interactive generative block studies driven directly on the canvas by touch, gesture, and physics.
+Interactive browser-native generative artworks shaped directly on the canvas by touch, gesture, physics, and sound.
 
 ## Pieces
 
-- **Cleave** — Multi-scale blocks packed on warm stone paper. Tap any block to split it where you touched, press and hold to fuse neighbors into a larger slab, or drag to carry and pack blocks by area-weighted mass.
-- **Accordion** — Spring-hinged architectural wall in a darkroom frame. Drag any seam, intersection, or block face to stretch and shove proportions with harmonic bounce, or tap any block to unfurl it.
+- **Cleave** (`/cleave`) — Fluid light slabs driven by 2D rigid-body physics over a shared curl-warped colour field. Drag and fling slabs; wall impacts ripple light and shift worlds.
+- **Accordion** (`/accordion`) — Spring-hinged architectural wall with stretch-responsive luminous gradients. Drag seams or panels, tap to unfurl, and snap to shift worlds.
+- **Fuse** (`/fuse`) — Monochrome black-and-white isometric architectural playground in double-weight monograph ink. Brush across the elastic drafting floor to send calm ripples, drag across tiles to extrude dissolved-seam modernist wings, tap to stack or crown with cylindrical columns, and right-click to carve.
 
 ## Development
 

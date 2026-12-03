@@ -55,8 +55,12 @@
   --control-sm: 28px;
   --control-md: 32px;
 
+  /* Gallery layout */
+  --gallery-max: 1360px;
+
   /* Motion */
   --dur-responsive: 140ms;
+  --dur-hover: 220ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --press-scale: 0.98;
 
@@ -161,6 +165,24 @@
   --acc-w4-t4-b: #9cf0c8;
   --acc-w4-t5-a: #212e6b;
   --acc-w4-t5-b: #8ba0e8;
+
+  /* litt.design exhibition index world (always light, calm paper & soft mats) */
+  --index-canvas: #fafafa;
+  --index-ink: #0a0a0a;
+  --index-muted: #6b6b6b;
+  --index-meta: rgba(10, 10, 10, 0.56);
+  --index-line: rgba(0, 0, 0, 0.08);
+  --index-line-hover: rgba(10, 10, 10, 0.3);
+  --index-row-active: rgba(0, 0, 0, 0.042);
+  --index-mat: #ededed;
+  --index-mat-hover: #e6e6e6;
+  --index-dot: rgba(0, 0, 0, 0.032);
+  --index-wash-a: rgba(194, 69, 45, 0.06);
+  --index-wash-b: rgba(25, 86, 219, 0.05);
+  --index-wash-c: rgba(74, 103, 65, 0.05);
+  --radius-mat: 12px;
+  --radius-mat-inner: 8px;
+  --index-max: 1080px;
 }
 
 @media (min-width: 40rem) {
@@ -244,6 +266,10 @@
   --acc-w4-t1-b: #c2c5d1;
   --acc-w4-t6-a: #12141c;
   --acc-w4-t6-b: #2b3145;
+
+  /* Piece 03 · Fuse (pure monochrome architectural outlines on warm drafting paper) */
+  --fuse-ground: #f4f1ec;
+  --fuse-ink: #141210;
 }
 
 /* Darkroom world (warm carbon ground & quiet bone ink) */
@@ -313,11 +339,16 @@
   --acc-w4-t1-b: #363c52;
   --acc-w4-t6-a: #dfe4ed;
   --acc-w4-t6-b: #f5f3ee;
+
+  /* Piece 03 · Fuse (pure monochrome bone outlines in darkroom) */
+  --fuse-ground: #0a0908;
+  --fuse-ink: #f4f1ec;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-responsive: 0ms;
+    --dur-hover: 0ms;
     --press-scale: 1;
   }
 }
