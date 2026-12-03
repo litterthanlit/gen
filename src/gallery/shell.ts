@@ -25,11 +25,6 @@ const BACK_ICON =
   '<path d="M10.25 3.75 6 8l4.25 4.25"/>' +
   '</svg>';
 
-interface PreviewController {
-  redraw(): void;
-  destroy(): void;
-}
-
 function parseTheme(value: string | null): PieceTheme | null {
   return value === 'light' || value === 'dark' ? value : null;
 }
@@ -48,15 +43,6 @@ function writeStoredTheme(theme: PieceTheme): void {
   } catch {
     // Storage unavailable (private browsing / sandbox)
   }
-}
-
-function createThemeButton(onToggle: () => void): HTMLButtonElement {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'strip-button strip-button--icon';
-  btn.id = 'theme-toggle';
-  btn.addEventListener('click', onToggle);
-  return btn;
 }
 
 function syncThemeButtonEl(btn: HTMLButtonElement | null, theme: PieceTheme): void {
@@ -79,13 +65,15 @@ export function createGalleryShell(
 
   const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   const urlTheme = parseTheme(new URLSearchParams(window.location.search).get('theme'));
-  let activeTheme: PieceTheme = urlTheme ?? readStoredTheme() ?? 'light';
+  let userTheme: PieceTheme | null = urlTheme ?? readStoredTheme();
+  let activePieceTheme: PieceTheme = userTheme ?? pieces[0].theme;
 
   let currentView: 'index' | 'piece' | null = null;
   let currentPiece: PieceDefinition | null = null;
   let currentHandle: PieceHandle | null = null;
   let activeThemeButton: HTMLButtonElement | null = null;
-  let previewControllers: PreviewController[] = [];
+  let indexCleanup: (() => void) | null = null;
+  let lastPreviewedIndex = 0;
   let announceTimer = 0;
 
   const liveRegion = document.createElement('div');
@@ -106,32 +94,30 @@ export function createGalleryShell(
     currentHandle?.destroy();
     currentHandle = null;
     currentPiece = null;
-    for (const ctrl of previewControllers) {
-      ctrl.destroy();
-    }
-    previewControllers = [];
+    indexCleanup?.();
+    indexCleanup = null;
     activeThemeButton = null;
     root.innerHTML = '';
   }
 
-  function applyTheme(theme: PieceTheme, persist = false, shouldAnnounce = false): void {
-    activeTheme = theme;
+  function applyPieceTheme(theme: PieceTheme, persist = false, shouldAnnounce = false): void {
+    activePieceTheme = theme;
     if (persist) {
+      userTheme = theme;
       writeStoredTheme(theme);
     }
-    document.documentElement.dataset.theme = theme;
-    syncThemeButtonEl(activeThemeButton, theme);
-    currentHandle?.onThemeChange?.(theme);
-    for (const ctrl of previewControllers) {
-      ctrl.redraw();
+    if (currentView === 'piece') {
+      document.documentElement.dataset.theme = theme;
+      syncThemeButtonEl(activeThemeButton, theme);
+      currentHandle?.onThemeChange?.(theme);
     }
     if (shouldAnnounce) {
       announce(theme === 'light' ? 'Light mode' : 'Dark mode');
     }
   }
 
-  function toggleTheme(): void {
-    applyTheme(activeTheme === 'light' ? 'dark' : 'light', true, true);
+  function togglePieceTheme(): void {
+    applyPieceTheme(activePieceTheme === 'light' ? 'dark' : 'light', true, true);
   }
 
   function buildUrl(pathname: string): string {
@@ -165,13 +151,77 @@ export function createGalleryShell(
     return null;
   }
 
-  function mountPreview(
-    card: HTMLElement,
-    frame: HTMLElement,
-    canvas: HTMLCanvasElement,
-    piece: PieceDefinition,
-  ): PreviewController {
-    const ctx = canvas.getContext('2d');
+  function renderIndex(pushUrl = false): void {
+    if (currentView === 'index') return;
+    clearCurrentView();
+
+    currentView = 'index';
+    // Index always lives in litt.design's pure light world
+    document.documentElement.dataset.view = 'index';
+    document.documentElement.dataset.theme = 'light';
+    delete document.documentElement.dataset.piece;
+    document.title = 'gen';
+
+    if (pushUrl) {
+      window.history.pushState({ view: 'index' }, '', buildUrl('/'));
+    }
+
+    const page = document.createElement('div');
+    page.className = 'gallery-index';
+
+    const header = document.createElement('header');
+    header.className = 'index-header';
+
+    const wordmark = document.createElement('h1');
+    wordmark.className = 'index-wordmark';
+    wordmark.textContent = 'gen';
+
+    const extLink = document.createElement('a');
+    extLink.className = 'index-ext-link';
+    extLink.href = 'https://www.litt.design/';
+    extLink.target = '_blank';
+    extLink.rel = 'noopener noreferrer';
+    extLink.textContent = 'litt.design ↗';
+
+    header.append(wordmark, extLink);
+
+    const main = document.createElement('main');
+    main.className = 'index-main';
+
+    const rowShell = document.createElement('section');
+    rowShell.className = 'index-row-shell';
+    rowShell.setAttribute('aria-labelledby', 'works-heading');
+
+    const eyebrow = document.createElement('h2');
+    eyebrow.className = 'index-eyebrow';
+    eyebrow.id = 'works-heading';
+    eyebrow.textContent = 'Index';
+
+    const workspace = document.createElement('div');
+    workspace.className = 'index-workspace';
+
+    const list = document.createElement('ul');
+    list.className = 'index-list';
+
+    const previewLink = document.createElement('a');
+    previewLink.className = 'index-preview-link';
+    previewLink.id = 'index-preview-stage';
+
+    const previewInner = document.createElement('div');
+    previewInner.className = 'index-preview-inner';
+
+    const previewCanvas = document.createElement('canvas');
+    previewCanvas.className = 'piece-preview-canvas';
+    previewCanvas.setAttribute('aria-hidden', 'true');
+    previewInner.appendChild(previewCanvas);
+    previewLink.appendChild(previewInner);
+
+    let activeIdx = Math.max(0, Math.min(pieces.length - 1, lastPreviewedIndex));
+    const rowLinks: HTMLAnchorElement[] = [];
+
+    const ctx = previewCanvas.getContext('2d');
+    let cssW = 400;
+    let cssH = 250;
     let hoverTarget = 0;
     let hoverAmount = 0;
     let hoverX = 0.5;
@@ -182,34 +232,39 @@ export function createGalleryShell(
     let rafId = 0;
     let running = false;
     let lastTime = performance.now();
-    let cssW = 320;
-    let cssH = 240;
 
-    function syncSize(): void {
-      const rect = frame.getBoundingClientRect();
-      cssW = Math.max(120, Math.round(rect.width || 320));
-      cssH = Math.max(90, Math.round(rect.height || 240));
+    function syncCanvasSize(): void {
+      const rect = previewInner.getBoundingClientRect();
+      cssW = Math.max(160, Math.round(rect.width || 400));
+      cssH = Math.max(100, Math.round(rect.height || 250));
       const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-      canvas.width = Math.max(1, Math.round(cssW * dpr));
-      canvas.height = Math.max(1, Math.round(cssH * dpr));
-      if (ctx) {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
+      previewCanvas.width = Math.max(1, Math.round(cssW * dpr));
+      previewCanvas.height = Math.max(1, Math.round(cssH * dpr));
     }
 
-    function draw(): void {
+    function drawPreview(): void {
       if (!ctx) return;
+      const piece = pieces[activeIdx];
       const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // Render each preview in its native resting theme (or light) so it matches what you open
+      const previewTheme: PieceTheme = userTheme ?? piece.theme;
+      const prevAttr = document.documentElement.dataset.theme;
+      if (previewTheme !== prevAttr) {
+        document.documentElement.dataset.theme = previewTheme;
+      }
       piece.renderPreview(ctx, {
         width: cssW,
         height: cssH,
-        theme: activeTheme,
+        theme: previewTheme,
         hoverX,
         hoverY,
         hoverAmount: reducedMotionQuery.matches ? 0 : hoverAmount,
         time: reducedMotionQuery.matches ? 0 : time,
       });
+      if (previewTheme !== prevAttr) {
+        document.documentElement.dataset.theme = 'light';
+      }
     }
 
     function ensureTick(): void {
@@ -231,7 +286,7 @@ export function createGalleryShell(
         time += dt;
       }
 
-      draw();
+      drawPreview();
 
       const settled =
         hoverTarget === 0 &&
@@ -243,129 +298,85 @@ export function createGalleryShell(
         hoverAmount = 0;
         hoverX = 0.5;
         hoverY = 0.5;
-        draw();
+        drawPreview();
         running = false;
       } else {
         rafId = window.requestAnimationFrame(tick);
       }
     }
 
-    function updatePointer(event: PointerEvent): void {
-      const rect = frame.getBoundingClientRect();
+    function setActivePiece(idx: number): void {
+      activeIdx = Math.max(0, Math.min(pieces.length - 1, idx));
+      lastPreviewedIndex = activeIdx;
+      const piece = pieces[activeIdx];
+      previewLink.href = buildUrl(`/${piece.id}`);
+      previewLink.setAttribute('aria-label', `Open ${piece.title}`);
+      rowLinks.forEach((link, i) => {
+        link.dataset.active = String(i === activeIdx);
+      });
+      drawPreview();
+    }
+
+    previewLink.addEventListener('click', (event: MouseEvent) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      selectPiece(pieces[activeIdx].id, true);
+    });
+
+    const updatePointer = (event: PointerEvent): void => {
+      const rect = previewInner.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       targetX = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
       targetY = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
-    }
+    };
 
-    const onEnter = (event: PointerEvent): void => {
+    const onStageEnter = (event: PointerEvent): void => {
       if (event.pointerType === 'touch') return;
       hoverTarget = 1;
       updatePointer(event);
       ensureTick();
     };
-
-    const onMove = (event: PointerEvent): void => {
+    const onStageMove = (event: PointerEvent): void => {
       if (event.pointerType === 'touch') return;
       hoverTarget = 1;
       updatePointer(event);
       ensureTick();
     };
-
-    const onLeave = (): void => {
+    const onStageLeave = (): void => {
       hoverTarget = 0;
       targetX = 0.5;
       targetY = 0.5;
       ensureTick();
     };
 
-    card.addEventListener('pointerenter', onEnter);
-    card.addEventListener('pointermove', onMove);
-    card.addEventListener('pointerleave', onLeave);
+    previewLink.addEventListener('pointerenter', onStageEnter);
+    previewLink.addEventListener('pointermove', onStageMove);
+    previewLink.addEventListener('pointerleave', onStageLeave);
 
-    const observer = new ResizeObserver(() => {
-      syncSize();
-      draw();
-    });
-    observer.observe(frame);
+    pieces.forEach((piece, i) => {
+      const li = document.createElement('li');
+      li.className = 'index-list-item';
 
-    syncSize();
-    draw();
+      const link = document.createElement('a');
+      link.className = 'index-item-link';
+      link.href = buildUrl(`/${piece.id}`);
+      link.dataset.pieceId = piece.id;
 
-    return {
-      redraw() {
-        draw();
-      },
-      destroy() {
-        window.cancelAnimationFrame(rafId);
-        observer.disconnect();
-        card.removeEventListener('pointerenter', onEnter);
-        card.removeEventListener('pointermove', onMove);
-        card.removeEventListener('pointerleave', onLeave);
-      },
-    };
-  }
+      const titleEl = document.createElement('span');
+      titleEl.className = 'index-item-title';
+      titleEl.textContent = piece.title;
 
-  function renderIndex(pushUrl = false): void {
-    if (currentView === 'index') return;
-    clearCurrentView();
+      const yearEl = document.createElement('span');
+      yearEl.className = 'index-item-year';
+      yearEl.textContent = piece.year;
 
-    currentView = 'index';
-    document.documentElement.dataset.view = 'index';
-    document.documentElement.dataset.theme = activeTheme;
-    delete document.documentElement.dataset.piece;
-    document.title = 'gen — Interactive studies';
+      link.append(titleEl, yearEl);
 
-    if (pushUrl) {
-      window.history.pushState({ view: 'index' }, '', buildUrl('/'));
-    }
-
-    const page = document.createElement('div');
-    page.className = 'gallery-index';
-
-    const header = document.createElement('header');
-    header.className = 'index-header';
-
-    const brand = document.createElement('div');
-    brand.className = 'index-brand';
-
-    const wordmark = document.createElement('h1');
-    wordmark.className = 'index-wordmark';
-    wordmark.textContent = 'gen';
-
-    const subtitle = document.createElement('p');
-    subtitle.className = 'index-subtitle';
-    subtitle.textContent = 'Interactive studies';
-
-    brand.append(wordmark, subtitle);
-
-    const themeButton = createThemeButton(toggleTheme);
-    activeThemeButton = themeButton;
-    syncThemeButtonEl(themeButton, activeTheme);
-
-    header.append(brand, themeButton);
-
-    const main = document.createElement('main');
-    main.className = 'index-main';
-
-    const grid = document.createElement('ul');
-    grid.className = 'piece-grid';
-    grid.setAttribute('aria-label', 'Interactive works');
-
-    const pendingPreviews: Array<{
-      card: HTMLElement;
-      frame: HTMLElement;
-      canvas: HTMLCanvasElement;
-      piece: PieceDefinition;
-    }> = [];
-
-    for (const piece of pieces) {
-      const item = document.createElement('li');
-
-      const card = document.createElement('a');
-      card.className = 'piece-card';
-      card.href = buildUrl(`/${piece.id}`);
-      card.dataset.pieceId = piece.id;
-      card.addEventListener('click', (event: MouseEvent) => {
+      link.addEventListener('pointerenter', () => setActivePiece(i));
+      link.addEventListener('focus', () => setActivePiece(i));
+      link.addEventListener('click', (event: MouseEvent) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
           return;
         }
@@ -373,56 +384,43 @@ export function createGalleryShell(
         selectPiece(piece.id, true);
       });
 
-      const frame = document.createElement('div');
-      frame.className = 'piece-frame';
+      rowLinks.push(link);
+      li.appendChild(link);
+      list.appendChild(li);
+    });
 
-      const canvas = document.createElement('canvas');
-      canvas.className = 'piece-preview-canvas';
-      canvas.setAttribute('aria-hidden', 'true');
-      frame.appendChild(canvas);
-
-      const meta = document.createElement('div');
-      meta.className = 'piece-meta';
-
-      const row = document.createElement('div');
-      row.className = 'piece-meta-row';
-
-      const titleEl = document.createElement('span');
-      titleEl.className = 'piece-title';
-      titleEl.textContent = piece.title;
-
-      const yearEl = document.createElement('span');
-      yearEl.className = 'piece-year';
-      yearEl.textContent = piece.year;
-
-      row.append(titleEl, yearEl);
-
-      const mediumEl = document.createElement('p');
-      mediumEl.className = 'piece-medium';
-      mediumEl.textContent = piece.medium;
-
-      meta.append(row, mediumEl);
-      card.append(frame, meta);
-      item.appendChild(card);
-      grid.appendChild(item);
-
-      pendingPreviews.push({ card, frame, canvas, piece });
-    }
-
-    main.appendChild(grid);
+    workspace.append(list, previewLink);
+    rowShell.append(eyebrow, workspace);
+    main.appendChild(rowShell);
     page.append(header, main);
     root.append(page, liveRegion);
 
-    // Mount live canvas previews after DOM attachment so initial bounds are real
-    for (const entry of pendingPreviews) {
-      previewControllers.push(mountPreview(entry.card, entry.frame, entry.canvas, entry.piece));
-    }
+    const observer = new ResizeObserver(() => {
+      syncCanvasSize();
+      drawPreview();
+    });
+    observer.observe(previewInner);
+
+    syncCanvasSize();
+    setActivePiece(activeIdx);
+
+    indexCleanup = () => {
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+      previewLink.removeEventListener('pointerenter', onStageEnter);
+      previewLink.removeEventListener('pointermove', onStageMove);
+      previewLink.removeEventListener('pointerleave', onStageLeave);
+    };
 
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
 
   function selectPiece(id: string, pushUrl = false): void {
-    const next = pieces.find((p) => p.id === id) ?? pieces[0];
+    const idx = pieces.findIndex((p) => p.id === id);
+    const next = idx >= 0 ? pieces[idx] : pieces[0];
+    if (idx >= 0) {
+      lastPreviewedIndex = idx;
+    }
     if (currentView === 'piece' && currentPiece?.id === next.id && currentHandle) {
       return;
     }
@@ -431,8 +429,9 @@ export function createGalleryShell(
 
     currentView = 'piece';
     currentPiece = next;
+    activePieceTheme = userTheme ?? next.theme;
     document.documentElement.dataset.view = 'piece';
-    document.documentElement.dataset.theme = activeTheme;
+    document.documentElement.dataset.theme = activePieceTheme;
     document.documentElement.dataset.piece = next.id;
     document.title = `${next.title} — gen`;
 
@@ -481,9 +480,13 @@ export function createGalleryShell(
     const actions = document.createElement('div');
     actions.className = 'strip-actions';
 
-    const themeButton = createThemeButton(toggleTheme);
+    const themeButton = document.createElement('button');
+    themeButton.type = 'button';
+    themeButton.className = 'strip-button strip-button--icon';
+    themeButton.id = 'theme-toggle';
+    themeButton.addEventListener('click', togglePieceTheme);
     activeThemeButton = themeButton;
-    syncThemeButtonEl(themeButton, activeTheme);
+    syncThemeButtonEl(themeButton, activePieceTheme);
 
     const resetButton = document.createElement('button');
     resetButton.type = 'button';
@@ -528,18 +531,18 @@ export function createGalleryShell(
       target?.tagName === 'TEXTAREA';
     if (isInput) return;
 
-    if (event.key === 't' || event.key === 'T') {
-      event.preventDefault();
-      toggleTheme();
-      return;
-    }
-
     if (currentView !== 'piece') return;
 
     if (event.key === 'Escape') {
       event.preventDefault();
       renderIndex(true);
       announce('Returned to index');
+      return;
+    }
+
+    if (event.key === 't' || event.key === 'T') {
+      event.preventDefault();
+      togglePieceTheme();
       return;
     }
 
@@ -564,7 +567,7 @@ export function createGalleryShell(
   const onPopState = (): void => {
     const popTheme = parseTheme(new URLSearchParams(window.location.search).get('theme'));
     if (popTheme) {
-      activeTheme = popTheme;
+      userTheme = popTheme;
     }
     const matched = resolveRouteFromUrl();
     if (matched) {
@@ -585,7 +588,7 @@ export function createGalleryShell(
   return {
     openIndex: () => renderIndex(true),
     selectPiece: (id: string) => selectPiece(id, true),
-    setTheme: (theme: PieceTheme) => applyTheme(theme, true, false),
+    setTheme: (theme: PieceTheme) => applyPieceTheme(theme, true, false),
     destroy: () => {
       window.clearTimeout(announceTimer);
       window.removeEventListener('keydown', onKeyDown);

@@ -166,42 +166,23 @@
   --acc-w4-t5-a: #212e6b;
   --acc-w4-t5-b: #8ba0e8;
 
-  /* Piece 03 · Strata palettes (5 curated luminous horizon worlds, 5 stops low -> high) */
-
-  /* 0 · Solstice Horizon (deep indigo -> cobalt -> vermilion -> apricot -> warm cream) */
-  --strata-w0-c0: #111b52;
-  --strata-w0-c1: #1d4ed8;
-  --strata-w0-c2: #e8512a;
-  --strata-w0-c3: #ffa057;
-  --strata-w0-c4: #fce6c2;
-
-  /* 1 · Alpine Mist (abyssal slate -> fjord teal -> glacier cyan -> seafoam -> backlit pearl) */
-  --strata-w1-c0: #0b2236;
-  --strata-w1-c1: #126180;
-  --strata-w1-c2: #2ea3b8;
-  --strata-w1-c3: #8fe0d8;
-  --strata-w1-c4: #edf5ef;
-
-  /* 2 · Dusk Veil (velvet plum -> royal violet -> rose orchid -> coral -> champagne) */
-  --strata-w2-c0: #1c1038;
-  --strata-w2-c1: #5a27b8;
-  --strata-w2-c2: #d94c93;
-  --strata-w2-c3: #ff916e;
-  --strata-w2-c4: #ffe6cf;
-
-  /* 3 · Cedar & Sky (deep cypress -> moss pine -> ochre gold -> cerulean -> sunlit linen) */
-  --strata-w3-c0: #152b1f;
-  --strata-w3-c1: #2f6e49;
-  --strata-w3-c2: #c99238;
-  --strata-w3-c3: #4ea5e8;
-  --strata-w3-c4: #f2e8cc;
-
-  /* 4 · Klein Aperture (midnight ink -> Yves Klein blue -> electric sky -> soft lavender -> ivory) */
-  --strata-w4-c0: #091130;
-  --strata-w4-c1: #1436e8;
-  --strata-w4-c2: #4a9eff;
-  --strata-w4-c3: #b8b3ff;
-  --strata-w4-c4: #f7efe8;
+  /* litt.design exhibition index world (always light, calm paper & soft mats) */
+  --index-canvas: #fafafa;
+  --index-ink: #0a0a0a;
+  --index-muted: #6b6b6b;
+  --index-meta: rgba(10, 10, 10, 0.56);
+  --index-line: rgba(0, 0, 0, 0.08);
+  --index-line-hover: rgba(10, 10, 10, 0.3);
+  --index-row-active: rgba(0, 0, 0, 0.042);
+  --index-mat: #ededed;
+  --index-mat-hover: #e6e6e6;
+  --index-dot: rgba(0, 0, 0, 0.032);
+  --index-wash-a: rgba(194, 69, 45, 0.06);
+  --index-wash-b: rgba(25, 86, 219, 0.05);
+  --index-wash-c: rgba(74, 103, 65, 0.05);
+  --radius-mat: 12px;
+  --radius-mat-inner: 8px;
+  --index-max: 1080px;
 }
 
 @media (min-width: 40rem) {
@@ -285,9 +266,14 @@
   --acc-w4-t1-b: #c2c5d1;
   --acc-w4-t6-a: #12141c;
   --acc-w4-t6-b: #2b3145;
-  --strata-ground: #f4f1ec;
-  --strata-rim: #141210;
-  --strata-shadow: #1c1916;
+
+  /* Piece 03 · Fuse (crisp Swiss graphic ink worlds on warm stone paper) */
+  --fuse-ground: #f4f1ec;
+  --fuse-w0: #141210; /* Monograph carbon */
+  --fuse-w1: #d4371c; /* Swiss vermilion */
+  --fuse-w2: #1238d6; /* Yves Klein cobalt */
+  --fuse-w3: #b86f14; /* Architectural ochre */
+  --fuse-w4: #145940; /* Deep pine */
 }
 
 /* Darkroom world (warm carbon ground & quiet bone ink) */
@@ -358,9 +344,13 @@
   --acc-w4-t6-a: #dfe4ed;
   --acc-w4-t6-b: #f5f3ee;
 
-  --strata-ground: #08090d;
-  --strata-rim: #f7f5f0;
-  --strata-shadow: #040509;
+  /* Piece 03 · Fuse (crisp Swiss graphic ink worlds in darkroom) */
+  --fuse-ground: #0a0908;
+  --fuse-w0: #f4f1ec; /* Monograph bone */
+  --fuse-w1: #ff5436; /* Luminous vermilion */
+  --fuse-w2: #4274ff; /* Electric Klein */
+  --fuse-w3: #f2aa3c; /* Sunlit ochre */
+  --fuse-w4: #38bd8e; /* Bright pine */
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -143,13 +143,13 @@ const PREVIEW_SLABS: readonly [number, number, number, number][] = [
   // [cx, cy, w, h] in normalized frame coordinates — crisp non-overlapping architectural pack
   [0.245, 0.305, 0.37, 0.43],
   [0.575, 0.29, 0.23, 0.4],
-  [0.825, 0.215, 0.21, 0.25],
-  [0.825, 0.48, 0.21, 0.22],
+  [0.845, 0.215, 0.17, 0.25],
+  [0.845, 0.47, 0.17, 0.2],
   [0.19, 0.725, 0.26, 0.35],
   [0.43, 0.655, 0.17, 0.21],
   [0.43, 0.84, 0.17, 0.12],
   [0.64, 0.725, 0.19, 0.35],
-  [0.845, 0.76, 0.17, 0.28],
+  [0.845, 0.755, 0.17, 0.29],
 ];
 
 export const cleavePiece: PieceDefinition = {
