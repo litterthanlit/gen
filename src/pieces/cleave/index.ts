@@ -1,5 +1,9 @@
-import type { PieceDefinition, PieceMountContext } from '../../gallery/types.ts';
-import { CleavePhysics, type CleaveBlock } from './physics.ts';
+import type {
+  PieceDefinition,
+  PieceMountContext,
+  PiecePreviewOptions,
+} from '../../gallery/types.ts';
+import { CleavePhysics, readCleavePalette, type CleaveBlock } from './physics.ts';
 import { CleaveSound } from './sound.ts';
 
 interface PointerSession {
@@ -109,12 +113,181 @@ function buildGrainPattern(
 
 const FLUID_W = 140;
 const FLUID_H = 88;
+const PREVIEW_FLUID_W = 84;
+const PREVIEW_FLUID_H = 60;
+
+let previewFluidCanvas: HTMLCanvasElement | null = null;
+let previewFluidCtx: CanvasRenderingContext2D | null = null;
+let previewFluidImg: ImageData | null = null;
+
+function ensurePreviewFluid(): {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  img: ImageData;
+} | null {
+  if (previewFluidCanvas && previewFluidCtx && previewFluidImg) {
+    return { canvas: previewFluidCanvas, ctx: previewFluidCtx, img: previewFluidImg };
+  }
+  const c = document.createElement('canvas');
+  c.width = PREVIEW_FLUID_W;
+  c.height = PREVIEW_FLUID_H;
+  const context = c.getContext('2d');
+  if (!context) return null;
+  previewFluidCanvas = c;
+  previewFluidCtx = context;
+  previewFluidImg = context.createImageData(PREVIEW_FLUID_W, PREVIEW_FLUID_H);
+  return { canvas: c, ctx: context, img: previewFluidImg };
+}
+
+const PREVIEW_SLABS: readonly [number, number, number, number][] = [
+  // [cx, cy, w, h] in normalized frame coordinates — crisp non-overlapping architectural pack
+  [0.245, 0.305, 0.37, 0.43],
+  [0.575, 0.29, 0.23, 0.4],
+  [0.825, 0.215, 0.21, 0.25],
+  [0.825, 0.48, 0.21, 0.22],
+  [0.19, 0.725, 0.26, 0.35],
+  [0.43, 0.655, 0.17, 0.21],
+  [0.43, 0.84, 0.17, 0.12],
+  [0.64, 0.725, 0.19, 0.35],
+  [0.845, 0.76, 0.17, 0.28],
+];
 
 export const cleavePiece: PieceDefinition = {
   id: 'cleave',
   title: 'Cleave',
+  year: '2026',
+  medium: 'Fluid light slabs',
   hint: 'Drag or fling the slabs · hit walls to shift the light',
   theme: 'dark',
+
+  renderPreview(ctx: CanvasRenderingContext2D, options: PiecePreviewOptions): void {
+    const { width, height, theme, hoverX, hoverY, hoverAmount, time } = options;
+    const palette = readCleavePalette();
+    const isLight = theme === 'light';
+    const groundRgb = parseCssColor(palette.ground);
+    const rimRgb = parseCssColor(palette.rim);
+    const shadowRgb = parseCssColor(palette.shadow);
+    const mood = palette.moods[0];
+    const c0 = parseCssColor(mood.c0);
+    const c1 = parseCssColor(mood.c1);
+    const c2 = parseCssColor(mood.c2);
+    const c3 = parseCssColor(mood.c3);
+
+    ctx.fillStyle = palette.ground;
+    ctx.fillRect(0, 0, width, height);
+
+    const fluid = ensurePreviewFluid();
+    if (!fluid) return;
+
+    const data = fluid.img.data;
+    const fx = (hoverX * 2 - 1) * 0.65 * hoverAmount;
+    const fy = (hoverY * 2 - 1) * 0.65 * hoverAmount;
+    const t = time * 0.75 * hoverAmount;
+    const warpAmp = 0.26 + hoverAmount * 0.08;
+    const scaleX = Math.min(1.35, Math.max(0.88, (width / Math.max(1, height)) * 0.82));
+
+    let ptr = 0;
+    for (let py = 0; py < PREVIEW_FLUID_H; py++) {
+      const ny = (py / (PREVIEW_FLUID_H - 1)) * 2 - 1;
+      const sinNy1 = Math.sin(ny * 2.1 + t * 0.85);
+      const cosNy2 = Math.cos(ny * 1.6 - t * 0.55);
+      for (let px = 0; px < PREVIEW_FLUID_W; px++) {
+        const nx = (px / (PREVIEW_FLUID_W - 1)) * 2 - 1;
+        const qx = nx * scaleX + (sinNy1 * 0.58 + Math.cos((nx - ny) * 1.7 - t * 0.6) * 0.42) * warpAmp;
+        const qy = ny + (Math.cos(nx * 1.95 - t * 0.72) * 0.58 + Math.sin((nx + ny) * 1.55 + t * 0.52) * 0.42) * warpAmp;
+        const wx = qx + Math.sin(qy * 2.4 - qx * 1.15 + t * 0.64) * 0.26;
+        const wy = qy + Math.cos(qx * 2.25 + qy * 1.1 - t * 0.58) * 0.26;
+
+        const relX = wx - fx * scaleX * 0.6;
+        const relY = wy - fy * 0.6;
+        const phase =
+          relX * 1.48 +
+          relY * 0.96 +
+          Math.sin(relX * 1.38 - relY * 1.18 + t * 0.44) * 0.52 +
+          cosNy2 * 0.14;
+        let c = 0.5 + 0.48 * Math.sin(phase - 0.16);
+        if (c < 0) c = 0;
+        else if (c > 1) c = 1;
+
+        let r: number;
+        let g: number;
+        let b: number;
+        if (c < 0.31) {
+          const k = c / 0.31;
+          const s = k * k * (3 - 2 * k);
+          r = c0.r + (c1.r - c0.r) * s;
+          g = c0.g + (c1.g - c0.g) * s;
+          b = c0.b + (c1.b - c0.b) * s;
+        } else if (c < 0.65) {
+          const k = (c - 0.31) / 0.34;
+          const s = k * k * (3 - 2 * k);
+          r = c1.r + (c2.r - c1.r) * s;
+          g = c1.g + (c2.g - c1.g) * s;
+          b = c1.b + (c2.b - c1.b) * s;
+        } else {
+          const k = (c - 0.65) / 0.35;
+          const s = k * k * (3 - 2 * k);
+          r = c2.r + (c3.r - c2.r) * s;
+          g = c2.g + (c3.g - c2.g) * s;
+          b = c2.b + (c3.b - c2.b) * s;
+        }
+        data[ptr++] = r;
+        data[ptr++] = g;
+        data[ptr++] = b;
+        data[ptr++] = 255;
+      }
+    }
+    fluid.ctx.putImageData(fluid.img, 0, 0);
+
+    const padX = width * 0.06;
+    const padY = height * 0.08;
+    const areaW = width - padX * 2;
+    const areaH = height - padY * 2;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    for (let i = 0; i < PREVIEW_SLABS.length; i++) {
+      const [ncx, ncy, nw, nh] = PREVIEW_SLABS[i];
+      const dx = ncx - hoverX;
+      const dy = ncy - hoverY;
+      const dist = Math.hypot(dx, dy);
+      const push = Math.exp(-dist * dist * 6.5) * 0.022 * hoverAmount;
+      const dirX = dist > 0.001 ? dx / dist : 0;
+      const dirY = dist > 0.001 ? dy / dist : 0;
+
+      const w = areaW * nw;
+      const h = areaH * nh;
+      const x = padX + areaW * (ncx + dirX * push) - w * 0.5;
+      const y = padY + areaH * (ncy + dirY * push) - h * 0.5;
+      const r = Math.min(3, Math.min(w, h) * 0.12);
+
+      if (isLight) {
+        ctx.save();
+        ctx.shadowColor = rgbaOf(shadowRgb, 0.1);
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 2;
+        ctx.fillStyle = rgbaOf(groundRgb, 0.96);
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      ctx.clip();
+      ctx.drawImage(fluid.canvas, 0, 0, width, height);
+      ctx.restore();
+
+      ctx.strokeStyle = rgbaOf(rimRgb, isLight ? 0.14 : 0.22);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(x + 0.5, y + 0.5, Math.max(1, w - 1), Math.max(1, h - 1), r);
+      ctx.stroke();
+    }
+  },
 
   mount(context: PieceMountContext) {
     const { stage, getTopInset, prefersReducedMotion } = context;

@@ -1,6 +1,10 @@
-import type { PieceDefinition, PieceMountContext } from '../../gallery/types.ts';
+import type {
+  PieceDefinition,
+  PieceMountContext,
+  PiecePreviewOptions,
+} from '../../gallery/types.ts';
 import { AccordionSound } from './sound.ts';
-import { AccordionWall, type SplitNode } from './tree.ts';
+import { AccordionWall, readAccordionPalette, type SplitNode } from './tree.ts';
 
 interface PointerSession {
   pointerId: number;
@@ -109,8 +113,125 @@ function buildGrainPattern(
 export const accordionPiece: PieceDefinition = {
   id: 'accordion',
   title: 'Accordion',
+  year: '2026',
+  medium: 'Spring-hinged wall',
   hint: 'Drag seams or blocks · tap to open · snap to shift',
   theme: 'dark',
+
+  renderPreview(ctx: CanvasRenderingContext2D, options: PiecePreviewOptions): void {
+    const { width, height, theme, hoverX, hoverY, hoverAmount } = options;
+    const palette = readAccordionPalette();
+    const isLight = theme === 'light';
+    const rimRgb = parseCssColor(palette.rim);
+    const tones = palette.worlds[0].tones.map((pair) => ({
+      a: parseCssColor(pair.a),
+      b: parseCssColor(pair.b),
+    }));
+
+    ctx.fillStyle = palette.ground;
+    ctx.fillRect(0, 0, width, height);
+
+    const padX = Math.max(10, width * 0.055);
+    const padY = Math.max(10, height * 0.075);
+    const gap = Math.max(4, Math.min(width, height) * 0.018);
+    const fx = padX;
+    const fy = padY;
+    const fw = width - padX * 2;
+    const fh = height - padY * 2;
+
+    // Gentle hover seam breath toward cursor
+    const shiftX = (hoverX - 0.5) * 0.14 * hoverAmount;
+    const shiftY = (hoverY - 0.5) * 0.14 * hoverAmount;
+    const splitY = Math.max(0.32, Math.min(0.68, 0.54 + shiftY));
+    const splitTopX = Math.max(0.26, Math.min(0.72, 0.42 + shiftX));
+    const splitBotX = Math.max(0.3, Math.min(0.76, 0.62 - shiftX * 0.7));
+    const splitRightY = Math.max(0.28, Math.min(0.72, 0.52 - shiftY * 0.8));
+
+    const topH = (fh - gap) * splitY;
+    const botH = fh - gap - topH;
+    const topLeftW = (fw - gap) * splitTopX;
+    const topRightW = fw - gap - topLeftW;
+    const topRightTopH = (topH - gap) * splitRightY;
+    const topRightBotH = topH - gap - topRightTopH;
+    const botLeftW = (fw - gap) * splitBotX;
+    const botRightW = fw - gap - botLeftW;
+    const botLeftInnerW = (botLeftW - gap) * 0.44;
+    const botLeftRightW = botLeftW - gap - botLeftInnerW;
+
+    const panels: Array<{ x: number; y: number; w: number; h: number; tone: number; id: number }> = [
+      { x: fx, y: fy, w: topLeftW, h: topH, tone: 2, id: 0 },
+      { x: fx + topLeftW + gap, y: fy, w: topRightW, h: topRightTopH, tone: 0, id: 1 },
+      {
+        x: fx + topLeftW + gap,
+        y: fy + topRightTopH + gap,
+        w: topRightW,
+        h: topRightBotH,
+        tone: 4,
+        id: 2,
+      },
+      { x: fx, y: fy + topH + gap, w: botLeftInnerW, h: botH, tone: 6, id: 3 },
+      {
+        x: fx + botLeftInnerW + gap,
+        y: fy + topH + gap,
+        w: botLeftRightW,
+        h: botH,
+        tone: 3,
+        id: 4,
+      },
+      { x: fx + botLeftW + gap, y: fy + topH + gap, w: botRightW, h: botH, tone: 5, id: 5 },
+    ];
+
+    const invW = 1 / Math.max(1, width);
+    const invH = 1 / Math.max(1, height);
+
+    for (const p of panels) {
+      const r = Math.min(4, Math.min(p.w, p.h) * 0.14);
+      const pair = tones[p.tone % tones.length];
+      const mid = mixRgb(pair.a, pair.b, 0.5);
+      const aspect = (p.w - p.h) / Math.max(1, p.w + p.h);
+      const nx = (p.x + p.w * 0.5) * invW - 0.5;
+      const ny = (p.y + p.h * 0.5) * invH - 0.5;
+      const angle = -0.68 + aspect * 0.52 + (nx - ny) * 0.28 + ((p.id % 3) - 1) * 0.14;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      const halfDiag = Math.hypot(p.w, p.h) * 0.54;
+      const cx = p.x + p.w * 0.5;
+      const cy = p.y + p.h * 0.5;
+
+      const grad = ctx.createLinearGradient(
+        cx - cosA * halfDiag,
+        cy - sinA * halfDiag,
+        cx + cosA * halfDiag,
+        cy + sinA * halfDiag,
+      );
+      grad.addColorStop(0, shadeRgb(pair.a, 0));
+      grad.addColorStop(0.54, shadeRgb(mid, 6));
+      grad.addColorStop(1, shadeRgb(pair.b, 8));
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(p.x, p.y, p.w, p.h, r);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.clip();
+
+      const bloomX = cx + cosA * p.w * 0.28;
+      const bloomY = cy + sinA * p.h * 0.28;
+      const bloomR = Math.max(p.w, p.h) * 0.78;
+      const radial = ctx.createRadialGradient(bloomX, bloomY, 0, bloomX, bloomY, Math.max(8, bloomR));
+      radial.addColorStop(0, rgbaOf(pair.b, 0.24));
+      radial.addColorStop(1, rgbaOf(pair.b, 0));
+      ctx.fillStyle = radial;
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.restore();
+
+      ctx.strokeStyle = rgbaOf(rimRgb, isLight ? 0.1 : 0.18);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(p.x + 0.5, p.y + 0.5, Math.max(1, p.w - 1), Math.max(1, p.h - 1), r);
+      ctx.stroke();
+    }
+  },
 
   mount(context: PieceMountContext) {
     const { stage, getTopInset, announce, prefersReducedMotion } = context;
