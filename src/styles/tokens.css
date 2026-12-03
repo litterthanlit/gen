@@ -267,13 +267,9 @@
   --acc-w4-t6-a: #12141c;
   --acc-w4-t6-b: #2b3145;
 
-  /* Piece 03 · Fuse (crisp Swiss graphic ink worlds on warm stone paper) */
+  /* Piece 03 · Fuse (pure monochrome architectural outlines on warm drafting paper) */
   --fuse-ground: #f4f1ec;
-  --fuse-w0: #141210; /* Monograph carbon */
-  --fuse-w1: #d4371c; /* Swiss vermilion */
-  --fuse-w2: #1238d6; /* Yves Klein cobalt */
-  --fuse-w3: #b86f14; /* Architectural ochre */
-  --fuse-w4: #145940; /* Deep pine */
+  --fuse-ink: #141210;
 }
 
 /* Darkroom world (warm carbon ground & quiet bone ink) */
@@ -344,13 +340,9 @@
   --acc-w4-t6-a: #dfe4ed;
   --acc-w4-t6-b: #f5f3ee;
 
-  /* Piece 03 · Fuse (crisp Swiss graphic ink worlds in darkroom) */
+  /* Piece 03 · Fuse (pure monochrome bone outlines in darkroom) */
   --fuse-ground: #0a0908;
-  --fuse-w0: #f4f1ec; /* Monograph bone */
-  --fuse-w1: #ff5436; /* Luminous vermilion */
-  --fuse-w2: #4274ff; /* Electric Klein */
-  --fuse-w3: #f2aa3c; /* Sunlit ochre */
-  --fuse-w4: #38bd8e; /* Bright pine */
+  --fuse-ink: #f4f1ec;
 }
 
 @media (prefers-reduced-motion: reduce) {
