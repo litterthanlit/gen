@@ -5,29 +5,23 @@ import type {
 } from '../../gallery/types.ts';
 import {
   COS30,
-  ISO_GRID_HALF,
-  IsoPlayground,
+  IsoArchField,
+  MODULE_HEIGHT,
   SIN30,
-  cellKey,
   computeIsoViewport,
   isoToScreen,
   readFusePalette,
-  screenToIso,
-  type IsoCell,
-  type IsoPiece,
   type IsoViewport,
+  type ModuleKind,
 } from './physics.ts';
 import { FuseSound } from './sound.ts';
 
 interface PointerSession {
   pointerId: number;
-  piece: IsoPiece | null;
-  hitCell: IsoCell | null;
-  offsetIx: number;
-  offsetIy: number;
+  carveMode: boolean;
   startX: number;
   startY: number;
-  travel: number;
+  cells: Array<{ gx: number; gy: number }>;
   downTime: number;
 }
 
@@ -67,6 +61,36 @@ function rgbaOf(c: RgbColor, alpha: number): string {
   return `rgba(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)}, ${alpha.toFixed(3)})`;
 }
 
+function buildPaperGrain(
+  ctx: CanvasRenderingContext2D,
+  inkRgb: RgbColor,
+  groundRgb: RgbColor,
+): CanvasPattern | null {
+  const size = 96;
+  const tile = document.createElement('canvas');
+  tile.width = size;
+  tile.height = size;
+  const tctx = tile.getContext('2d');
+  if (!tctx) return null;
+
+  const img = tctx.createImageData(size, size);
+  const data = img.data;
+  let s = 0x7f4a7c15;
+  for (let i = 0; i < data.length; i += 4) {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    const v = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    const c = v > 0.5 ? inkRgb : groundRgb;
+    data[i] = Math.round(c.r);
+    data[i + 1] = Math.round(c.g);
+    data[i + 2] = Math.round(c.b);
+    data[i + 3] = Math.round(Math.abs(v - 0.5) * 14);
+  }
+  tctx.putImageData(img, 0, 0);
+  return ctx.createPattern(tile, 'repeat');
+}
+
 function tracePoly(ctx: CanvasRenderingContext2D, pts: ReadonlyArray<{ x: number; y: number }>): void {
   if (pts.length === 0) return;
   ctx.beginPath();
@@ -77,11 +101,13 @@ function tracePoly(ctx: CanvasRenderingContext2D, pts: ReadonlyArray<{ x: number
   ctx.closePath();
 }
 
-function strokeSeg(
+function strokeEdge(
   ctx: CanvasRenderingContext2D,
   a: { x: number; y: number },
   b: { x: number; y: number },
+  width: number,
 ): void {
+  ctx.lineWidth = width;
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
   ctx.lineTo(b.x, b.y);
@@ -89,48 +115,49 @@ function strokeSeg(
 }
 
 /**
- * Draw one unit cell of a compound block with exact dissolved internal seams.
- * Every visible face fills with the canvas ground colour (true hidden-line removal),
- * and only exposed silhouette / crease edges are stroked in crisp monochrome ink.
+ * Architectural Monograph Ink — dissolved-seam rectilinear volume.
+ * Double-weight outer/inner lines + whisper-fine vertical pen-hatching on shaded right face.
  */
-function drawCompoundCell(
+function drawMonographBox(
   ctx: CanvasRenderingContext2D,
   vp: IsoViewport,
   x: number,
   y: number,
-  z: number,
-  dx: number,
-  dy: number,
-  dz: number,
-  cellSet: ReadonlySet<string>,
+  z0: number,
+  height: number,
+  squash: number,
+  gx: number,
+  gy: number,
+  level: number,
+  hasBox: (x: number, y: number, lv: number) => boolean,
   ground: string,
   ink: string,
-  lineWidth: number,
-  pop: number,
+  hatchColor: string,
+  outerW: number,
+  innerW: number,
 ): void {
-  const has = (ox: number, oy: number, oz: number) => cellSet.has(cellKey(ox, oy, oz));
+  const showTop = !hasBox(gx, gy, level + 1);
+  const showRight = !hasBox(gx + 1, gy, level);
+  const showLeft = !hasBox(gx, gy + 1, level);
 
-  // Apply gentle pop scale around cell center when animating
-  const s = pop;
-  const cx = x + 0.5;
-  const cy = y + 0.5;
-  const cz = z + 0.5;
-  const p = (lx: number, ly: number, lz: number) =>
-    isoToScreen(vp, cx + (lx - 0.5) * s, cy + (ly - 0.5) * s, cz + (lz - 0.5) * s);
+  // Subtle volume-preserving squash-and-stretch during drop bounce
+  const invSq = Math.abs(squash - 1) > 0.004 ? 1 / Math.sqrt(squash) : 1;
+  const h = height * squash;
+  const x0 = x + (1 - invSq) * 0.5;
+  const x1 = x + 1 - (1 - invSq) * 0.5;
+  const y0 = y + (1 - invSq) * 0.5;
+  const y1 = y + 1 - (1 - invSq) * 0.5;
+  const z1 = z0 + h;
 
-  const t00 = p(0, 0, 1); // top back
-  const t10 = p(1, 0, 1); // top right
-  const t11 = p(1, 1, 1); // top front
-  const t01 = p(0, 1, 1); // top left
-  const b10 = p(1, 0, 0); // bottom right
-  const b11 = p(1, 1, 0); // bottom front
-  const b01 = p(0, 1, 0); // bottom left
+  const t00 = isoToScreen(vp, x0, y0, z1);
+  const t10 = isoToScreen(vp, x1, y0, z1);
+  const t11 = isoToScreen(vp, x1, y1, z1);
+  const t01 = isoToScreen(vp, x0, y1, z1);
+  const b10 = isoToScreen(vp, x1, y0, z0);
+  const b11 = isoToScreen(vp, x1, y1, z0);
+  const b01 = isoToScreen(vp, x0, y1, z0);
 
-  const showTop = !has(dx, dy, dz + 1);
-  const showRight = !has(dx + 1, dy, dz);
-  const showLeft = !has(dx, dy + 1, dz);
-
-  // Fill visible faces with canvas ground (+ subtle ground stroke to seal subpixel cracks)
+  // Opaque paper mask with subtle ground stroke to seal subpixel cracks between merged faces
   ctx.fillStyle = ground;
   ctx.strokeStyle = ground;
   ctx.lineWidth = 0.85;
@@ -151,224 +178,185 @@ function drawCompoundCell(
     ctx.stroke();
   }
 
-  // Stroke only exposed outer boundaries and architectural creases (dissolving coplanar seams)
+  // Whisper-fine vertical architectural pen-hatching on shaded front-right (+x) face
+  if (showRight) {
+    ctx.save();
+    tracePoly(ctx, [t10, t11, b11, b10]);
+    ctx.clip();
+    ctx.strokeStyle = hatchColor;
+    ctx.lineWidth = 0.8;
+    const hatchLines = 5;
+    for (let s = 1; s < hatchLines; s++) {
+      const f = s / hatchLines;
+      ctx.beginPath();
+      ctx.moveTo(t10.x + (t11.x - t10.x) * f, t10.y + (t11.y - t10.y) * f);
+      ctx.lineTo(b10.x + (b11.x - b10.x) * f, b10.y + (b11.y - b10.y) * f);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Double-weight ink edges (bold outer silhouettes, fine internal creases; dissolved coplanar seams)
   ctx.strokeStyle = ink;
-  ctx.lineWidth = lineWidth;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
   if (showTop) {
-    // Back-right (y-1), Front-right (x+1), Front-left (y+1), Back-left (x-1)
-    if (!(has(dx, dy - 1, dz) && !has(dx, dy - 1, dz + 1))) strokeSeg(ctx, t00, t10);
-    if (!(has(dx + 1, dy, dz) && !has(dx + 1, dy, dz + 1))) strokeSeg(ctx, t10, t11);
-    if (!(has(dx, dy + 1, dz) && !has(dx, dy + 1, dz + 1))) strokeSeg(ctx, t11, t01);
-    if (!(has(dx - 1, dy, dz) && !has(dx - 1, dy, dz + 1))) strokeSeg(ctx, t01, t00);
+    if (!(hasBox(gx, gy - 1, level) && !hasBox(gx, gy - 1, level + 1))) {
+      strokeEdge(ctx, t00, t10, outerW);
+    }
+    if (!(hasBox(gx - 1, gy, level) && !hasBox(gx - 1, gy, level + 1))) {
+      strokeEdge(ctx, t01, t00, outerW);
+    }
+    if (!(hasBox(gx + 1, gy, level) && !hasBox(gx + 1, gy, level + 1))) {
+      strokeEdge(ctx, t10, t11, innerW);
+    }
+    if (!(hasBox(gx, gy + 1, level) && !hasBox(gx, gy + 1, level + 1))) {
+      strokeEdge(ctx, t11, t01, innerW);
+    }
   }
 
   if (showRight) {
-    if (!(has(dx, dy, dz + 1) && !has(dx + 1, dy, dz + 1))) strokeSeg(ctx, t10, t11);
-    if (!(has(dx, dy, dz - 1) && !has(dx + 1, dy, dz - 1))) strokeSeg(ctx, b10, b11);
-    if (!(has(dx, dy - 1, dz) && !has(dx + 1, dy - 1, dz))) strokeSeg(ctx, t10, b10);
-    if (!(has(dx, dy + 1, dz) && !has(dx + 1, dy + 1, dz))) strokeSeg(ctx, t11, b11);
+    if (!(hasBox(gx, gy, level + 1) && !hasBox(gx + 1, gy, level + 1))) {
+      strokeEdge(ctx, t10, t11, innerW);
+    }
+    if (!(hasBox(gx, gy, level - 1) && !hasBox(gx + 1, gy, level - 1))) {
+      strokeEdge(ctx, b10, b11, outerW);
+    }
+    if (!(hasBox(gx, gy - 1, level) && !hasBox(gx + 1, gy - 1, level))) {
+      strokeEdge(ctx, t10, b10, outerW);
+    }
+    if (!(hasBox(gx, gy + 1, level) && !hasBox(gx + 1, gy + 1, level))) {
+      strokeEdge(ctx, t11, b11, innerW);
+    }
   }
 
   if (showLeft) {
-    if (!(has(dx, dy, dz + 1) && !has(dx, dy + 1, dz + 1))) strokeSeg(ctx, t01, t11);
-    if (!(has(dx, dy, dz - 1) && !has(dx, dy + 1, dz - 1))) strokeSeg(ctx, b01, b11);
-    if (!(has(dx - 1, dy, dz) && !has(dx - 1, dy + 1, dz))) strokeSeg(ctx, t01, b01);
-    if (!(has(dx + 1, dy, dz) && !has(dx + 1, dy + 1, dz))) strokeSeg(ctx, t11, b11);
+    if (!(hasBox(gx, gy, level + 1) && !hasBox(gx, gy + 1, level + 1))) {
+      strokeEdge(ctx, t01, t11, innerW);
+    }
+    if (!(hasBox(gx, gy, level - 1) && !hasBox(gx, gy + 1, level - 1))) {
+      strokeEdge(ctx, b01, b11, outerW);
+    }
+    if (!(hasBox(gx - 1, gy, level) && !hasBox(gx - 1, gy + 1, level))) {
+      strokeEdge(ctx, t01, b01, outerW);
+    }
+    if (!(hasBox(gx + 1, gy, level) && !hasBox(gx + 1, gy + 1, level))) {
+      strokeEdge(ctx, t11, b11, innerW);
+    }
   }
 }
 
-/** Crisp hidden-line monochrome isometric cylinder */
-function drawCylinder(
+/** Architectural Monograph cylindrical column with subtle right-side shade pen lines */
+function drawMonographColumn(
   ctx: CanvasRenderingContext2D,
   vp: IsoViewport,
   x: number,
   y: number,
-  z: number,
+  z0: number,
+  height: number,
+  squash: number,
   ground: string,
   ink: string,
-  lineWidth: number,
-  pop: number,
+  hatchColor: string,
+  outerW: number,
+  innerW: number,
 ): void {
-  const topCenter = isoToScreen(vp, x + 0.5, y + 0.5, z + 0.5 + 0.5 * pop);
-  const botCenter = isoToScreen(vp, x + 0.5, y + 0.5, z + 0.5 - 0.5 * pop);
-  const rx = vp.unit * COS30 * 0.48 * pop;
-  const ry = vp.unit * SIN30 * 0.48 * pop;
+  const invSq = Math.abs(squash - 1) > 0.004 ? 1 / Math.sqrt(squash) : 1;
+  const top = isoToScreen(vp, x + 0.5, y + 0.5, z0 + height * squash);
+  const bot = isoToScreen(vp, x + 0.5, y + 0.5, z0);
+  const rx = vp.unit * COS30 * 0.44 * invSq;
+  const ry = vp.unit * SIN30 * 0.44 * invSq;
 
-  // Mask body silhouette with ground paper colour
+  // Paper mask
   ctx.fillStyle = ground;
   ctx.beginPath();
-  ctx.ellipse(topCenter.x, topCenter.y, rx, ry, 0, Math.PI, Math.PI * 2);
-  ctx.lineTo(botCenter.x + rx, botCenter.y);
-  ctx.ellipse(botCenter.x, botCenter.y, rx, ry, 0, 0, Math.PI);
+  ctx.ellipse(top.x, top.y, rx, ry, 0, Math.PI, Math.PI * 2);
+  ctx.lineTo(bot.x + rx, bot.y);
+  ctx.ellipse(bot.x, bot.y, rx, ry, 0, 0, Math.PI);
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = lineWidth;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  // Bottom front half-ellipse
-  ctx.beginPath();
-  ctx.ellipse(botCenter.x, botCenter.y, rx, ry, 0, 0, Math.PI);
-  ctx.stroke();
-
-  // Tangent vertical walls
-  strokeSeg(ctx, { x: topCenter.x - rx, y: topCenter.y }, { x: botCenter.x - rx, y: botCenter.y });
-  strokeSeg(ctx, { x: topCenter.x + rx, y: topCenter.y }, { x: botCenter.x + rx, y: botCenter.y });
-
-  // Full top ellipse
-  ctx.beginPath();
-  ctx.ellipse(topCenter.x, topCenter.y, rx, ry, 0, 0, Math.PI * 2);
-  ctx.stroke();
-}
-
-/** Crisp hidden-line monochrome isometric architectural wedge / ramp (4 orientations) */
-function drawWedge(
-  ctx: CanvasRenderingContext2D,
-  vp: IsoViewport,
-  x: number,
-  y: number,
-  z: number,
-  rot: number,
-  ground: string,
-  ink: string,
-  lineWidth: number,
-  pop: number,
-): void {
-  const cx = x + 0.5;
-  const cy = y + 0.5;
-  const cz = z + 0.5;
-  const pt = (lx: number, ly: number, lz: number) =>
-    isoToScreen(vp, cx + (lx - 0.5) * pop, cy + (ly - 0.5) * pop, cz + (lz - 0.5) * pop);
-
-  const b00 = pt(0, 0, 0);
-  const b10 = pt(1, 0, 0);
-  const b11 = pt(1, 1, 0);
-  const b01 = pt(0, 1, 0);
-  const t00 = pt(0, 0, 1);
-  const t10 = pt(1, 0, 1);
-  const t11 = pt(1, 1, 1);
-  const t01 = pt(0, 1, 1);
-
-  const drawFace = (pts: ReadonlyArray<{ x: number; y: number }>) => {
-    ctx.fillStyle = ground;
-    tracePoly(ctx, pts);
-    ctx.fill();
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = lineWidth;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.stroke();
-  };
-
-  const r = ((rot % 4) + 4) % 4;
-  if (r === 0) {
-    // High at x=0, slopes down toward +x (front-right)
-    drawFace([t00, t01, b11, b10]); // slope face
-    drawFace([t01, b11, b01]); // front-left triangle
-  } else if (r === 1) {
-    // High at y=0, slopes down toward +y (front-left)
-    drawFace([t00, t10, b11, b01]); // slope face
-    drawFace([t10, b11, b10]); // front-right triangle
-  } else if (r === 2) {
-    // High at x=1 (front-right wall), slopes down toward back-left
-    drawFace([t10, t11, b11, b10]); // vertical front-right wall
-    drawFace([t11, b11, b01]); // front-left triangle
-    // Back slope rim visible at top
-    drawFace([b00, b01, t11, t10]);
-    drawFace([t10, t11, b11, b10]);
-    drawFace([t11, b11, b01]);
-  } else {
-    // High at y=1 (front-left wall), slopes down toward back-right
-    drawFace([b00, b10, t11, t01]);
-    drawFace([t01, t11, b11, b01]);
-    drawFace([t11, b11, b10]);
-  }
-}
-
-/** Subtle architectural drafting floor grid (whisper-faint isometric diamonds + corner ticks) */
-function drawFloorGrid(
-  ctx: CanvasRenderingContext2D,
-  vp: IsoViewport,
-  inkRgb: RgbColor,
-  hoveredCell: { gx: number; gy: number } | null,
-): void {
+  // Whisper-fine architectural shading flutes on right side of cylinder shaft
   ctx.save();
-  ctx.strokeStyle = rgbaOf(inkRgb, 0.085);
-  ctx.lineWidth = 1;
-
-  for (let i = -ISO_GRID_HALF; i <= ISO_GRID_HALF; i++) {
-    const a1 = isoToScreen(vp, i, -ISO_GRID_HALF, 0);
-    const b1 = isoToScreen(vp, i, ISO_GRID_HALF, 0);
-    strokeSeg(ctx, a1, b1);
-
-    const a2 = isoToScreen(vp, -ISO_GRID_HALF, i, 0);
-    const b2 = isoToScreen(vp, ISO_GRID_HALF, i, 0);
-    strokeSeg(ctx, a2, b2);
-  }
-
-  // Crisp subtle registration border around the drafting floor
-  ctx.strokeStyle = rgbaOf(inkRgb, 0.18);
-  const c0 = isoToScreen(vp, -ISO_GRID_HALF, -ISO_GRID_HALF, 0);
-  const c1 = isoToScreen(vp, ISO_GRID_HALF, -ISO_GRID_HALF, 0);
-  const c2 = isoToScreen(vp, ISO_GRID_HALF, ISO_GRID_HALF, 0);
-  const c3 = isoToScreen(vp, -ISO_GRID_HALF, ISO_GRID_HALF, 0);
-  tracePoly(ctx, [c0, c1, c2, c3]);
-  ctx.stroke();
-
-  // Whisper-quiet tile outline under pointer on empty floor
-  if (hoveredCell) {
-    const { gx, gy } = hoveredCell;
-    const h0 = isoToScreen(vp, gx, gy, 0);
-    const h1 = isoToScreen(vp, gx + 1, gy, 0);
-    const h2 = isoToScreen(vp, gx + 1, gy + 1, 0);
-    const h3 = isoToScreen(vp, gx, gy + 1, 0);
-    ctx.strokeStyle = rgbaOf(inkRgb, 0.36);
-    ctx.lineWidth = 1.25;
-    tracePoly(ctx, [h0, h1, h2, h3]);
+  ctx.strokeStyle = hatchColor;
+  ctx.lineWidth = 0.8;
+  for (const frac of [0.35, 0.58, 0.78]) {
+    const ox = rx * frac;
+    const dy = Math.sqrt(Math.max(0, 1 - frac * frac)) * ry;
+    ctx.beginPath();
+    ctx.moveTo(top.x + ox, top.y + dy);
+    ctx.lineTo(bot.x + ox, bot.y + dy);
     ctx.stroke();
   }
   ctx.restore();
+
+  ctx.strokeStyle = ink;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Crisp outer silhouette
+  ctx.lineWidth = outerW;
+  ctx.beginPath();
+  ctx.ellipse(bot.x, bot.y, rx, ry, 0, 0, Math.PI);
+  ctx.stroke();
+
+  strokeEdge(ctx, { x: top.x - rx, y: top.y }, { x: bot.x - rx, y: bot.y }, outerW);
+  strokeEdge(ctx, { x: top.x + rx, y: top.y }, { x: bot.x + rx, y: bot.y }, outerW);
+
+  // Crisp top rim
+  ctx.lineWidth = innerW + 0.35;
+  ctx.beginPath();
+  ctx.ellipse(top.x, top.y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
 }
 
-/** Dashed architectural footprint & vertical alignment drop-lines beneath a held/lifted piece */
-function drawDragGuides(
+/** Crisp dashed ghost preview while dragging out a multi-tile architectural wing */
+function drawDragWingPreview(
   ctx: CanvasRenderingContext2D,
   vp: IsoViewport,
-  piece: IsoPiece,
+  field: IsoArchField,
+  cells: ReadonlyArray<{ gx: number; gy: number }>,
   inkRgb: RgbColor,
 ): void {
-  ctx.save();
-  ctx.strokeStyle = rgbaOf(inkRgb, 0.34);
-  ctx.lineWidth = 1;
-  ctx.setLineDash([3, 3]);
+  if (cells.length === 0) return;
+  const half = field.gridSize * 0.5;
+  const cellSet = new Set(cells.map((c) => `${c.gx},${c.gy}`));
 
-  const tx = piece.targetX;
-  const ty = piece.targetY;
-  const tz = piece.targetZ;
-
-  // Draw landing target diamond footprints on the target plane
-  for (const c of piece.cells) {
-    if (c.dz !== 0) continue;
-    const fx = tx + c.dx;
-    const fy = ty + c.dy;
-    const p0 = isoToScreen(vp, fx, fy, tz);
-    const p1 = isoToScreen(vp, fx + 1, fy, tz);
-    const p2 = isoToScreen(vp, fx + 1, fy + 1, tz);
-    const p3 = isoToScreen(vp, fx, fy + 1, tz);
-    tracePoly(ctx, [p0, p1, p2, p3]);
-    ctx.stroke();
-
-    // Subtle vertical alignment drop-line from lifted front corner down to landing plane
-    const topFront = isoToScreen(vp, piece.wx + c.dx + 1, piece.wy + c.dy + 1, piece.wz);
-    const botFront = isoToScreen(vp, piece.wx + c.dx + 1, piece.wy + c.dy + 1, tz);
-    strokeSeg(ctx, topFront, botFront);
+  let minLen = 4;
+  for (const c of cells) {
+    const t = field.tiles[c.gx]?.[c.gy];
+    if (!t) continue;
+    const eff =
+      t.modules.length > 0 && t.modules[t.modules.length - 1] === 'cylinder'
+        ? t.modules.length - 1
+        : t.modules.length;
+    if (eff < minLen) minLen = eff;
   }
+  const previewLevel = Math.min(3, minLen + 1);
 
+  ctx.save();
+  ctx.strokeStyle = rgbaOf(inkRgb, 0.52);
+  ctx.lineWidth = 1.25;
+  ctx.setLineDash([4, 3]);
+  ctx.lineCap = 'round';
+
+  for (const { gx, gy } of cells) {
+    const t = field.tiles[gx]?.[gy];
+    if (!t) continue;
+    const x = gx - half;
+    const y = gy - half;
+    const z1 = t.floorZ + previewLevel * MODULE_HEIGHT + 0.14;
+    const t00 = isoToScreen(vp, x, y, z1);
+    const t10 = isoToScreen(vp, x + 1, y, z1);
+    const t11 = isoToScreen(vp, x + 1, y + 1, z1);
+    const t01 = isoToScreen(vp, x, y + 1, z1);
+
+    if (!cellSet.has(`${gx},${gy - 1}`)) strokeEdge(ctx, t00, t10, 1.25);
+    if (!cellSet.has(`${gx + 1},${gy}`)) strokeEdge(ctx, t10, t11, 1.25);
+    if (!cellSet.has(`${gx},${gy + 1}`)) strokeEdge(ctx, t11, t01, 1.25);
+    if (!cellSet.has(`${gx - 1},${gy}`)) strokeEdge(ctx, t01, t00, 1.25);
+  }
   ctx.restore();
 }
 
@@ -376,101 +364,122 @@ export const fusePiece: PieceDefinition = {
   id: 'fuse',
   title: 'Fuse',
   year: '2026',
-  medium: 'Isometric outline playground',
-  hint: 'Drag to move, stack & merge · tap to split or reshape · tap grid to add',
+  medium: 'Isometric architectural playground',
+  hint: 'Brush to ripple · drag to build wings · tap to stack',
   theme: 'light',
 
   renderPreview(ctx: CanvasRenderingContext2D, options: PiecePreviewOptions): void {
     const { width, height, hoverX, hoverY, hoverAmount, time } = options;
     const palette = readFusePalette();
     const inkRgb = parseCssColor(palette.ink);
+    const hatchCol = rgbaOf(inkRgb, 0.14);
+    const gridCol = rgbaOf(inkRgb, 0.09);
 
     ctx.fillStyle = palette.ground;
     ctx.fillRect(0, 0, width, height);
 
-    const vp = computeIsoViewport(width, height, 0);
-    vp.unit = Math.min(width / 10.2, height / 6.8);
-    vp.height = vp.unit * 0.96;
+    const N = 6;
+    const half = N * 0.5;
+    const vp = computeIsoViewport(width, height, 0, N);
+    vp.unit = Math.min(width / (N * 1.92), height / (N * 1.48));
+    vp.height = vp.unit * 0.9;
     vp.originX = width * 0.5;
-    vp.originY = height * 0.54;
+    vp.originY = height * 0.62;
 
-    // Subtle mini isometric floor grid
-    ctx.save();
-    ctx.strokeStyle = rgbaOf(inkRgb, 0.085);
-    ctx.lineWidth = 1;
-    const half = 3;
-    for (let i = -half; i <= half; i++) {
-      strokeSeg(ctx, isoToScreen(vp, i, -half, 0), isoToScreen(vp, i, half, 0));
-      strokeSeg(ctx, isoToScreen(vp, -half, i, 0), isoToScreen(vp, half, i, 0));
+    const previewStacks: ModuleKind[][][] = Array.from({ length: N }, () =>
+      Array.from({ length: N }, () => []),
+    );
+    previewStacks[1][1] = ['box', 'box', 'box'];
+    previewStacks[2][1] = ['box', 'box'];
+    previewStacks[1][2] = ['box', 'box'];
+    previewStacks[3][1] = ['box'];
+    previewStacks[4][2] = ['box', 'cylinder'];
+    previewStacks[3][4] = ['box'];
+    previewStacks[4][4] = ['box', 'box'];
+
+    const hasBox = (gx: number, gy: number, lv: number) => {
+      if (gx < 0 || gx >= N || gy < 0 || gy >= N) return false;
+      const m = previewStacks[gx][gy];
+      return lv >= 0 && lv < m.length && m[lv] === 'box';
+    };
+
+    const hx = hoverX * N;
+    const hy = hoverY * N;
+    const floorOffset = (i: number, j: number) => {
+      if (hoverAmount <= 0.001) return 0;
+      const d = Math.hypot(i + 0.5 - hx, j + 0.5 - hy);
+      return Math.exp(-d * d * 0.45) * Math.cos(d * 2.2 - time * 4.5) * 0.2 * hoverAmount;
+    };
+
+    // Elastic drafting grid
+    for (let sum = 0; sum <= (N - 1) * 2; sum++) {
+      for (let i = 0; i < N; i++) {
+        const j = sum - i;
+        if (j < 0 || j >= N) continue;
+        const x = i - half;
+        const y = j - half;
+        const fz = floorOffset(i, j);
+        ctx.strokeStyle = gridCol;
+        ctx.lineWidth = 0.9;
+        tracePoly(ctx, [
+          isoToScreen(vp, x, y, fz),
+          isoToScreen(vp, x + 1, y, fz),
+          isoToScreen(vp, x + 1, y + 1, fz),
+          isoToScreen(vp, x, y + 1, fz),
+        ]);
+        ctx.stroke();
+      }
     }
-    ctx.restore();
 
-    const lift = hoverAmount * (0.28 + Math.sin(time * 2.4) * 0.06);
-    const driftX = (hoverX - 0.5) * 0.35 * hoverAmount;
-    const driftY = (hoverY - 0.5) * 0.35 * hoverAmount;
-
-    const lCells: IsoCell[] = [
-      { dx: 0, dy: 0, dz: 0 },
-      { dx: 1, dy: 0, dz: 0 },
-      { dx: 0, dy: 1, dz: 0 },
-      { dx: 0, dy: 0, dz: 1 },
-    ];
-    const lSet = new Set(lCells.map((c) => cellKey(c.dx, c.dy, c.dz)));
-
-    type DrawItem = { depth: number; draw: () => void };
-    const items: DrawItem[] = [];
-
-    for (const c of lCells) {
-      const x = -2 + c.dx;
-      const y = -1 + c.dy;
-      const z = c.dz;
-      items.push({
-        depth: (x + y) * 1.001 + z,
-        draw: () =>
-          drawCompoundCell(ctx, vp, x, y, z, c.dx, c.dy, c.dz, lSet, palette.ground, palette.ink, 1.35, 1),
-      });
+    // Painter-sorted modernist structures
+    for (let sum = 0; sum <= (N - 1) * 2; sum++) {
+      for (let i = 0; i < N; i++) {
+        const j = sum - i;
+        if (j < 0 || j >= N) continue;
+        const mods = previewStacks[i][j];
+        const x = i - half;
+        const y = j - half;
+        const fz = floorOffset(i, j);
+        for (let lv = 0; lv < mods.length; lv++) {
+          const z0 = fz + lv * MODULE_HEIGHT;
+          if (mods[lv] === 'cylinder') {
+            drawMonographColumn(
+              ctx,
+              vp,
+              x,
+              y,
+              z0,
+              MODULE_HEIGHT,
+              1,
+              palette.ground,
+              palette.ink,
+              hatchCol,
+              1.65,
+              0.9,
+            );
+          } else {
+            drawMonographBox(
+              ctx,
+              vp,
+              x,
+              y,
+              z0,
+              MODULE_HEIGHT,
+              1,
+              i,
+              j,
+              lv,
+              hasBox,
+              palette.ground,
+              palette.ink,
+              hatchCol,
+              1.65,
+              0.9,
+            );
+          }
+        }
+      }
     }
-
-    const singleSet = new Set([cellKey(0, 0, 0)]);
-    // Base + stacked cylinder
-    items.push({
-      depth: (1 + -1) * 1.001 + 0,
-      draw: () =>
-        drawCompoundCell(ctx, vp, 1, -1, 0, 0, 0, 0, singleSet, palette.ground, palette.ink, 1.35, 1),
-    });
-    items.push({
-      depth: (1 + -1) * 1.001 + 1 + lift,
-      draw: () =>
-        drawCylinder(ctx, vp, 1 + driftX * 0.3, -1 + driftY * 0.3, 1 + lift, palette.ground, palette.ink, 1.35, 1),
-    });
-
-    // Wedge + loose cube
-    items.push({
-      depth: (1 + 1) * 1.001 + 0,
-      draw: () => drawWedge(ctx, vp, 1, 1, 0, 0, palette.ground, palette.ink, 1.35, 1),
-    });
-    items.push({
-      depth: (-1 + 1) * 1.001 + lift * 0.7,
-      draw: () =>
-        drawCompoundCell(
-          ctx,
-          vp,
-          -1 - driftX * 0.4,
-          1 - driftY * 0.4,
-          lift * 0.7,
-          0,
-          0,
-          0,
-          singleSet,
-          palette.ground,
-          palette.ink,
-          1.35,
-          1,
-        ),
-    });
-
-    items.sort((a, b) => a.depth - b.depth);
-    for (const item of items) item.draw();
   },
 
   mount(context: PieceMountContext) {
@@ -479,7 +488,7 @@ export const fusePiece: PieceDefinition = {
     const canvas = document.createElement('canvas');
     canvas.className = 'stage-canvas';
     canvas.id = 'fuse-canvas';
-    canvas.setAttribute('aria-label', 'Fuse isometric black and white outline playground');
+    canvas.setAttribute('aria-label', 'Fuse monochrome isometric architectural playground');
 
     const anchorLayer = document.createElement('div');
     anchorLayer.className = 'anchor-layer';
@@ -498,25 +507,75 @@ export const fusePiece: PieceDefinition = {
     const initW = Math.max(320, initRect.width || window.innerWidth);
     const initH = Math.max(240, initRect.height || window.innerHeight);
 
-    const playground = new IsoPlayground(initW, initH, getTopInset(), prefersReducedMotion());
+    const field = new IsoArchField(initW, initH, getTopInset(), prefersReducedMotion());
     const sound = new FuseSound();
     sound.muted = prefersReducedMotion();
-    playground.audioHooks = {
-      onLift: (nx) => sound.playLift(nx),
-      onDrop: (h, nx) => sound.playDrop(h, nx),
-      onFuse: (count, nx) => sound.playFuse(count, nx),
-      onSplit: (nx) => sound.playSplit(nx),
-      onTransform: (nx) => sound.playTransform(nx),
-      onSpawn: (nx) => sound.playSpawn(nx),
+    field.audioHooks = {
+      onRipple: (nx, ny) => sound.playRipple(nx, ny),
+      onBuild: (lvl, nx) => sound.playBuild(lvl, nx),
+      onExtrude: (cnt, nx) => sound.playExtrude(cnt, nx),
+      onCrown: (nx) => sound.playCrown(nx),
+      onCarve: (nx) => sound.playCarve(nx),
     };
 
-    let inkRgb = parseCssColor(playground.palette.ink);
+    let inkRgb = parseCssColor(field.palette.ink);
+    let groundRgb = parseCssColor(field.palette.ground);
+    let grainPattern: CanvasPattern | null = null;
+
     function syncPalette(): void {
-      inkRgb = parseCssColor(playground.palette.ink);
+      inkRgb = parseCssColor(field.palette.ink);
+      groundRgb = parseCssColor(field.palette.ground);
+      if (ctx) {
+        grainPattern = buildPaperGrain(ctx, inkRgb, groundRgb);
+      }
     }
+    syncPalette();
+
+    // Single roving keyboard tile cursor button (clean single tab stop for the entire grid!)
+    const focusHandle = document.createElement('button');
+    focusHandle.type = 'button';
+    focusHandle.className = 'anchor-handle';
+    focusHandle.id = 'fuse-grid-cursor';
+    focusHandle.addEventListener('keydown', (event: KeyboardEvent) => {
+      sound.unlock();
+      const { gx, gy } = field.focusedTile;
+      const maxIdx = field.gridSize - 1;
+
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        field.focusedTile.gx = Math.min(maxIdx, gx + 1);
+        field.brushTile(field.focusedTile.gx, field.focusedTile.gy);
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        field.focusedTile.gx = Math.max(0, gx - 1);
+        field.brushTile(field.focusedTile.gx, field.focusedTile.gy);
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        field.focusedTile.gy = Math.min(maxIdx, gy + 1);
+        field.brushTile(field.focusedTile.gx, field.focusedTile.gy);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        field.focusedTile.gy = Math.max(0, gy - 1);
+        field.brushTile(field.focusedTile.gx, field.focusedTile.gy);
+      } else if (event.key === 'Enter' || event.code === 'Space') {
+        event.preventDefault();
+        field.tapTile(gx, gy);
+        announce(`Updated tile ${gx + 1}, ${gy + 1}`);
+      } else if (event.key === 'Backspace' || event.key === 'Delete') {
+        event.preventDefault();
+        field.carveTile(gx, gy);
+        announce(`Carved tile ${gx + 1}, ${gy + 1}`);
+      } else {
+        return;
+      }
+
+      syncFocusHandle();
+      draw();
+      ensureRunning();
+    });
+    anchorLayer.appendChild(focusHandle);
 
     const sessions = new Map<number, PointerSession>();
-    const handleButtons = new Map<number, HTMLButtonElement>();
     let dpr = getDpr();
     let rafId = 0;
     let running = false;
@@ -528,153 +587,154 @@ export const fusePiece: PieceDefinition = {
       canvas.height = Math.max(1, Math.round(h * dpr));
     }
 
+    function syncFocusHandle(): void {
+      const vp = field.getViewport();
+      const half = field.gridSize * 0.5;
+      const { gx, gy } = field.focusedTile;
+      const t = field.tiles[gx]?.[gy];
+      const topZ = t ? t.floorZ + t.modules.length * MODULE_HEIGHT : 0;
+      const pt = isoToScreen(vp, gx - half + 0.5, gy - half + 0.5, topZ);
+      const size = Math.round(vp.unit * 1.15);
+      focusHandle.style.width = `${size}px`;
+      focusHandle.style.height = `${size}px`;
+      focusHandle.style.transform = `translate3d(${Math.round(pt.x - size * 0.5)}px, ${Math.round(pt.y - size * 0.5)}px, 0)`;
+      focusHandle.setAttribute(
+        'aria-label',
+        `Grid tile ${gx + 1}, ${gy + 1}, ${t?.modules.length ?? 0} stories. Arrow keys move, Space builds, Backspace carves.`,
+      );
+    }
+
     function draw(): void {
       if (!ctx) return;
 
-      const vp = playground.getViewport();
-      const { ground, ink } = playground.palette;
+      const vp = field.getViewport();
+      const { ground, ink } = field.palette;
+      const hatchCol = rgbaOf(inkRgb, 0.145);
+      const gridCol = rgbaOf(inkRgb, 0.09);
+      const gridBorderCol = rgbaOf(inkRgb, 0.22);
+      const N = field.gridSize;
+      const half = N * 0.5;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = ground;
-      ctx.fillRect(0, 0, playground.width, playground.height);
+      ctx.fillRect(0, 0, field.width, field.height);
 
-      drawFloorGrid(ctx, vp, inkRgb, playground.hoveredCell);
+      if (grainPattern) {
+        ctx.fillStyle = grainPattern;
+        ctx.fillRect(0, 0, field.width, field.height);
+      }
 
-      // Draw dashed landing guides beneath any currently dragged piece
-      for (const p of playground.pieces) {
-        if (p.heldByPointer !== null) {
-          drawDragGuides(ctx, vp, p, inkRgb);
+      // Collect currently dragged cells for crisp selection highlight
+      const draggedSet = new Set<string>();
+      let activeDragCells: Array<{ gx: number; gy: number }> | null = null;
+      for (const s of sessions.values()) {
+        if (!s.carveMode && s.cells.length > 0) {
+          activeDragCells = s.cells;
+          for (const c of s.cells) draggedSet.add(`${c.gx},${c.gy}`);
         }
       }
 
-      // Flatten all sub-cells across all pieces for mathematically exact isometric painter's sort
-      type DrawTask = { depth: number; held: boolean; run: () => void };
-      const tasks: DrawTask[] = [];
+      // 1. Elastic isometric drafting floor tiles
+      for (let sum = 0; sum <= (N - 1) * 2; sum++) {
+        for (let i = 0; i < N; i++) {
+          const j = sum - i;
+          if (j < 0 || j >= N) continue;
+          const t = field.tiles[i][j];
+          const x = i - half;
+          const y = j - half;
+          const z = t.floorZ;
 
-      for (const p of playground.pieces) {
-        const isHeld = p.heldByPointer !== null;
-        const isHovered = playground.hoveredPieceId === p.id;
-        const lw = isHeld ? 2.0 : isHovered ? 1.8 : 1.45;
-        const cellSet =
-          p.kind === 'compound'
-            ? new Set(p.cells.map((c) => cellKey(c.dx, c.dy, c.dz)))
-            : null;
+          const p0 = isoToScreen(vp, x, y, z);
+          const p1 = isoToScreen(vp, x + 1, y, z);
+          const p2 = isoToScreen(vp, x + 1, y + 1, z);
+          const p3 = isoToScreen(vp, x, y + 1, z);
 
-        for (const c of p.cells) {
-          const x = p.wx + c.dx;
-          const y = p.wy + c.dy;
-          const z = p.wz + c.dz;
-          const depth = (x + y) * 1.001 + z;
+          const isSelected = draggedSet.has(`${i},${j}`);
+          const isHovered = field.hoveredTile?.gx === i && field.hoveredTile?.gy === j;
 
-          tasks.push({
-            depth,
-            held: isHeld,
-            run: () => {
-              if (p.kind === 'compound' && cellSet) {
-                drawCompoundCell(ctx, vp, x, y, z, c.dx, c.dy, c.dz, cellSet, ground, ink, lw, p.pop);
-              } else if (p.kind === 'cylinder') {
-                drawCylinder(ctx, vp, x, y, z, ground, ink, lw, p.pop);
-              } else {
-                drawWedge(ctx, vp, x, y, z, p.rot, ground, ink, lw, p.pop);
-              }
-            },
-          });
+          ctx.strokeStyle = isSelected
+            ? ink
+            : isHovered
+              ? rgbaOf(inkRgb, 0.42)
+              : gridCol;
+          ctx.lineWidth = isSelected ? 1.35 : isHovered ? 1.15 : 0.9;
+          tracePoly(ctx, [p0, p1, p2, p3]);
+          ctx.stroke();
+
+          // Subtle registration corner tick on outer perimeter
+          if (i === N - 1 || j === N - 1) {
+            ctx.strokeStyle = gridBorderCol;
+            ctx.lineWidth = 1;
+            if (i === N - 1) strokeEdge(ctx, p1, p2, 1);
+            if (j === N - 1) strokeEdge(ctx, p3, p2, 1);
+          }
         }
       }
 
-      // Draw grounded pieces in exact depth order, then held floating pieces cleanly sorted above
-      tasks.sort((a, b) => {
-        if (a.held !== b.held) return a.held ? 1 : -1;
-        return a.depth - b.depth;
-      });
-      for (const t of tasks) t.run();
-    }
+      // 2. Painter-sorted modernist architectural stacks with dissolved seams
+      const hasBox = (gx: number, gy: number, lv: number) => field.hasBoxAt(gx, gy, lv);
 
-    function syncHandles(): void {
-      const vp = playground.getViewport();
-      const activeIds = new Set<number>();
+      for (let sum = 0; sum <= (N - 1) * 2; sum++) {
+        for (let i = 0; i < N; i++) {
+          const j = sum - i;
+          if (j < 0 || j >= N) continue;
+          const t = field.tiles[i][j];
+          const len = t.modules.length;
+          if (len === 0) continue;
 
-      for (let i = 0; i < playground.pieces.length; i++) {
-        const p = playground.pieces[i];
-        activeIds.add(p.id);
+          const x = i - half;
+          const y = j - half;
+          const isHovered = field.hoveredTile?.gx === i && field.hoveredTile?.gy === j;
+          const outerW = isHovered ? 2.1 : 1.85;
+          const innerW = 0.95;
 
-        let btn = handleButtons.get(p.id);
-        if (!btn) {
-          btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'anchor-handle';
-          btn.dataset.pieceId = String(p.id);
+          for (let lv = 0; lv < len; lv++) {
+            const isTop = lv === len - 1;
+            const z0 = t.floorZ + lv * MODULE_HEIGHT + (isTop ? t.dropZ : 0);
+            const sq = isTop ? t.squash : 1;
 
-          btn.addEventListener('keydown', (event: KeyboardEvent) => {
-            sound.unlock();
-            const target = playground.pieces.find((item) => item.id === p.id);
-            if (!target) return;
-
-            if (event.key === 'Enter' || event.code === 'Space') {
-              event.preventDefault();
-              playground.tapPiece(target);
-              draw();
-              syncHandles();
-              ensureRunning();
-              announce(target.cells.length > 1 ? 'Split block' : 'Changed form');
-              return;
+            if (t.modules[lv] === 'cylinder') {
+              drawMonographColumn(
+                ctx,
+                vp,
+                x,
+                y,
+                z0,
+                MODULE_HEIGHT,
+                sq,
+                ground,
+                ink,
+                hatchCol,
+                outerW,
+                innerW,
+              );
+            } else {
+              drawMonographBox(
+                ctx,
+                vp,
+                x,
+                y,
+                z0,
+                MODULE_HEIGHT,
+                sq,
+                i,
+                j,
+                lv,
+                hasBox,
+                ground,
+                ink,
+                hatchCol,
+                outerW,
+                innerW,
+              );
             }
-            if (event.key === 'ArrowRight') {
-              event.preventDefault();
-              playground.nudgePiece(target, 1, 0);
-              draw();
-              syncHandles();
-              ensureRunning();
-            } else if (event.key === 'ArrowLeft') {
-              event.preventDefault();
-              playground.nudgePiece(target, -1, 0);
-              draw();
-              syncHandles();
-              ensureRunning();
-            } else if (event.key === 'ArrowDown') {
-              event.preventDefault();
-              playground.nudgePiece(target, 0, 1);
-              draw();
-              syncHandles();
-              ensureRunning();
-            } else if (event.key === 'ArrowUp') {
-              event.preventDefault();
-              playground.nudgePiece(target, 0, -1);
-              draw();
-              syncHandles();
-              ensureRunning();
-            }
-          });
-
-          handleButtons.set(p.id, btn);
-          anchorLayer.appendChild(btn);
+          }
         }
-
-        const kindLabel =
-          p.kind === 'compound'
-            ? p.cells.length > 1
-              ? `Merged structure (${p.cells.length} blocks)`
-              : 'Cube'
-            : p.kind === 'cylinder'
-              ? 'Cylinder'
-              : 'Wedge';
-        const label = `${kindLabel} ${i + 1} of ${playground.pieces.length}`;
-        if (btn.getAttribute('aria-label') !== label) {
-          btn.setAttribute('aria-label', label);
-        }
-
-        const center = isoToScreen(vp, p.wx + 0.5, p.wy + 0.5, p.wz + 0.5);
-        const size = Math.round(vp.unit * 1.4);
-        btn.style.width = `${size}px`;
-        btn.style.height = `${size}px`;
-        btn.style.transform = `translate3d(${Math.round(center.x - size * 0.5)}px, ${Math.round(center.y - size * 0.5)}px, 0)`;
       }
 
-      for (const [id, btn] of handleButtons.entries()) {
-        if (!activeIds.has(id)) {
-          btn.remove();
-          handleButtons.delete(id);
-        }
+      // 3. Live dashed elevation preview when dragging out a multi-tile wing
+      if (activeDragCells && activeDragCells.length > 1) {
+        drawDragWingPreview(ctx, vp, field, activeDragCells, inkRgb);
       }
     }
 
@@ -690,59 +750,27 @@ export const fusePiece: PieceDefinition = {
       lastTime = now;
 
       const reduced = prefersReducedMotion();
-      playground.reducedMotion = reduced;
+      field.reducedMotion = reduced;
       sound.muted = reduced;
 
-      playground.step(dt);
+      field.step(dt);
       draw();
-      syncHandles();
+      syncFocusHandle();
 
-      if (playground.isAwake() || sessions.size > 0) {
+      if (field.isAwake() || sessions.size > 0) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         running = false;
       }
     }
 
-    function updateHover(px: number, py: number): void {
-      for (const s of sessions.values()) {
-        if (s.piece) {
-          canvas.dataset.cursor = 'grabbing';
-          return;
-        }
-      }
-
-      const prevPiece = playground.hoveredPieceId;
-      const prevCell = playground.hoveredCell;
-
-      const hit = playground.findPieceAt(px, py);
-      if (hit) {
-        playground.hoveredPieceId = hit.piece.id;
-        playground.hoveredCell = null;
-        canvas.dataset.cursor = 'grab';
-      } else {
-        playground.hoveredPieceId = null;
-        const iso = screenToIso(playground.getViewport(), px, py, 0);
-        const gx = Math.floor(iso.ix);
-        const gy = Math.floor(iso.iy);
-        if (gx >= -ISO_GRID_HALF && gx < ISO_GRID_HALF && gy >= -ISO_GRID_HALF && gy < ISO_GRID_HALF) {
-          playground.hoveredCell = { gx, gy };
-          canvas.dataset.cursor = 'pointer';
-        } else {
-          playground.hoveredCell = null;
-          delete canvas.dataset.cursor;
-        }
-      }
-
-      const cellChanged =
-        prevCell?.gx !== playground.hoveredCell?.gx || prevCell?.gy !== playground.hoveredCell?.gy;
-      if (prevPiece !== playground.hoveredPieceId || cellChanged) {
-        draw();
-      }
+    function onContextMenu(event: MouseEvent): void {
+      event.preventDefault();
     }
 
     function onPointerDown(event: PointerEvent): void {
-      if (event.button !== 0 && event.pointerType === 'mouse') return;
+      const isRightClick = event.button === 2;
+      if (event.button !== 0 && !isRightClick && event.pointerType === 'mouse') return;
 
       sound.muted = prefersReducedMotion();
       sound.unlock();
@@ -757,31 +785,29 @@ export const fusePiece: PieceDefinition = {
         // Synthetic headless events may omit active pointer registration
       }
 
-      const hit = playground.findPieceAt(px, py);
-      const vp = playground.getViewport();
+      const hit = field.hitTestTile(px, py);
+      const carveMode = isRightClick || event.altKey || event.shiftKey;
+
+      if (carveMode && hit) {
+        field.carveTile(hit.gx, hit.gy);
+        field.hoveredTile = hit;
+        draw();
+        ensureRunning();
+        return;
+      }
 
       const session: PointerSession = {
         pointerId: event.pointerId,
-        piece: null,
-        hitCell: null,
-        offsetIx: 0,
-        offsetIy: 0,
+        carveMode,
         startX: px,
         startY: py,
-        travel: 0,
+        cells: hit ? [hit] : [],
         downTime: performance.now(),
       };
-
-      if (hit && hit.piece.heldByPointer === null) {
-        const iso = screenToIso(vp, px, py, hit.piece.wz);
-        playground.grabPiece(hit.piece, event.pointerId);
-        session.piece = hit.piece;
-        session.hitCell = hit.cell;
-        session.offsetIx = hit.piece.wx - iso.ix;
-        session.offsetIy = hit.piece.wy - iso.iy;
-        playground.hoveredPieceId = hit.piece.id;
-        playground.hoveredCell = null;
-        canvas.dataset.cursor = 'grabbing';
+      if (hit) {
+        field.hoveredTile = hit;
+        field.focusedTile = { ...hit };
+        field.brushTile(hit.gx, hit.gy);
       }
 
       sessions.set(event.pointerId, session);
@@ -794,19 +820,35 @@ export const fusePiece: PieceDefinition = {
       const px = event.clientX - bounds.left;
       const py = event.clientY - bounds.top;
 
+      const hit = field.hitTestTile(px, py);
+      const prevHover = field.hoveredTile;
+      field.hoveredTile = hit;
+
       const session = sessions.get(event.pointerId);
       if (!session) {
-        updateHover(px, py);
+        if (hit) {
+          canvas.dataset.cursor = 'pointer';
+          if (prevHover?.gx !== hit.gx || prevHover?.gy !== hit.gy) {
+            field.brushTile(hit.gx, hit.gy);
+            ensureRunning();
+          }
+        } else {
+          delete canvas.dataset.cursor;
+        }
+        if (prevHover?.gx !== hit?.gx || prevHover?.gy !== hit?.gy) {
+          draw();
+        }
         return;
       }
 
-      session.travel = Math.max(session.travel, Math.hypot(px - session.startX, py - session.startY));
-
-      if (session.piece && session.travel >= 4) {
-        const iso = screenToIso(playground.getViewport(), px, py, session.piece.targetZ);
-        playground.dragPiece(session.piece, iso.ix + session.offsetIx, iso.iy + session.offsetIy);
-        draw();
-        ensureRunning();
+      if (hit && !session.carveMode) {
+        const exists = session.cells.some((c) => c.gx === hit.gx && c.gy === hit.gy);
+        if (!exists && session.cells.length < 14) {
+          session.cells.push(hit);
+          field.brushTile(hit.gx, hit.gy);
+          draw();
+          ensureRunning();
+        }
       }
     }
 
@@ -815,43 +857,29 @@ export const fusePiece: PieceDefinition = {
       if (!session) return;
       sessions.delete(event.pointerId);
 
-      const bounds = getBounds();
-      const px = event.clientX - bounds.left;
-      const py = event.clientY - bounds.top;
-      const isTap = !cancelled && session.travel < 7 && performance.now() - session.downTime < 300;
-
-      if (session.piece) {
-        if (isTap) {
-          session.piece.heldByPointer = null;
-          playground.tapPiece(session.piece, session.hitCell ?? undefined);
+      if (!cancelled && !session.carveMode && session.cells.length > 0) {
+        if (session.cells.length === 1) {
+          field.tapTile(session.cells[0].gx, session.cells[0].gy);
         } else {
-          playground.releasePiece(session.piece);
-        }
-      } else if (isTap) {
-        const iso = screenToIso(playground.getViewport(), session.startX, session.startY, 0);
-        const gx = Math.floor(iso.ix);
-        const gy = Math.floor(iso.iy);
-        if (gx >= -ISO_GRID_HALF && gx < ISO_GRID_HALF && gy >= -ISO_GRID_HALF && gy < ISO_GRID_HALF) {
-          playground.spawnAtTile(gx, gy);
+          field.extrudeWing(session.cells);
         }
       }
 
       draw();
-      syncHandles();
+      syncFocusHandle();
       ensureRunning();
-      updateHover(px, py);
     }
 
     function onPointerLeave(): void {
       if (sessions.size > 0) return;
-      if (playground.hoveredPieceId !== null || playground.hoveredCell !== null) {
-        playground.hoveredPieceId = null;
-        playground.hoveredCell = null;
+      if (field.hoveredTile !== null) {
+        field.hoveredTile = null;
         delete canvas.dataset.cursor;
         draw();
       }
     }
 
+    canvas.addEventListener('contextmenu', onContextMenu);
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', (e) => finishPointer(e, false));
@@ -864,33 +892,33 @@ export const fusePiece: PieceDefinition = {
       const w = Math.max(1, Math.round(entry.contentRect.width));
       const h = Math.max(1, Math.round(entry.contentRect.height));
       syncCanvasSize(w, h);
-      playground.resize(w, h, getTopInset());
+      field.resize(w, h, getTopInset());
       draw();
-      syncHandles();
+      syncFocusHandle();
       ensureRunning();
     });
     resizeObserver.observe(stage);
 
     syncCanvasSize(initW, initH);
     draw();
-    syncHandles();
+    syncFocusHandle();
     ensureRunning();
 
     return {
       reset() {
         sessions.clear();
         delete canvas.dataset.cursor;
-        playground.reducedMotion = prefersReducedMotion();
-        sound.muted = playground.reducedMotion;
-        playground.reset();
+        field.reducedMotion = prefersReducedMotion();
+        sound.muted = field.reducedMotion;
+        field.reset();
         syncPalette();
         draw();
-        syncHandles();
+        syncFocusHandle();
         ensureRunning();
       },
 
       onThemeChange() {
-        playground.refreshPalette();
+        field.refreshPalette();
         syncPalette();
         draw();
       },
