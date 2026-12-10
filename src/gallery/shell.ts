@@ -19,6 +19,11 @@ const MOON_ICON =
   '<path d="M13.25 9.85A5.5 5.5 0 0 1 6.15 2.75a5.5 5.5 0 1 0 7.1 7.1Z"/>' +
   '</svg>';
 
+const SAVE_ICON =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M8 2.25v7.5M5 7.25 8 10.25l3-3M2.75 12.75h10.5"/>' +
+  '</svg>';
+
 function parseTheme(value: string | null): PieceTheme | null {
   return value === 'light' || value === 'dark' ? value : null;
 }
@@ -88,6 +93,14 @@ export function createGalleryShell(
   const actions = document.createElement('div');
   actions.className = 'strip-actions';
 
+  const saveButton = document.createElement('button');
+  saveButton.type = 'button';
+  saveButton.className = 'strip-button strip-button--icon';
+  saveButton.id = 'piece-save';
+  saveButton.innerHTML = SAVE_ICON;
+  saveButton.setAttribute('aria-label', 'Save image');
+  saveButton.title = 'Save image (S)';
+
   const themeButton = document.createElement('button');
   themeButton.type = 'button';
   themeButton.className = 'strip-button strip-button--icon';
@@ -99,7 +112,7 @@ export function createGalleryShell(
   resetButton.id = 'piece-reset';
   resetButton.textContent = 'Reset';
 
-  actions.append(themeButton, resetButton);
+  actions.append(saveButton, themeButton, resetButton);
   strip.append(identity, actions);
 
   const stage = document.createElement('main');
@@ -159,14 +172,48 @@ export function createGalleryShell(
     }
   }
 
+  function saveCurrentImage(): void {
+    let exported = currentHandle?.exportImage?.() ?? null;
+    if (!exported) {
+      const canvas = stage.querySelector<HTMLCanvasElement>('canvas.stage-canvas');
+      if (canvas) {
+        try {
+          exported = {
+            dataUrl: canvas.toDataURL('image/png'),
+            filename: `gen-${currentPiece?.id ?? 'piece'}.png`,
+          };
+        } catch {
+          exported = null;
+        }
+      }
+    }
+    if (!exported) {
+      announce('Unable to save image');
+      return;
+    }
+
+    const link = document.createElement('a');
+    link.href = exported.dataUrl;
+    link.download = exported.filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    announce(`Saved ${exported.filename}`);
+  }
+
+  function triggerReset(): void {
+    currentHandle?.reset();
+    const verb = currentPiece?.resetLabel ?? 'Reset';
+    announce(`${verb} ${currentPiece?.title ?? 'piece'}`);
+  }
+
+  saveButton.addEventListener('click', saveCurrentImage);
+
   themeButton.addEventListener('click', () => {
     applyTheme(activeTheme === 'light' ? 'dark' : 'light', true, true);
   });
 
-  resetButton.addEventListener('click', () => {
-    currentHandle?.reset();
-    announce(`Reset ${currentPiece?.title ?? 'piece'}`);
-  });
+  resetButton.addEventListener('click', triggerReset);
 
   function resolvePieceFromUrl(): PieceDefinition {
     const params = new URLSearchParams(window.location.search);
@@ -192,6 +239,9 @@ export function createGalleryShell(
 
     srHeading.textContent = next.title;
     hintEl.textContent = next.hint;
+    const actionLabel = next.resetLabel ?? 'Reset';
+    resetButton.textContent = actionLabel;
+    resetButton.title = `${actionLabel} (R)`;
 
     for (const [pieceId, btn] of navButtons.entries()) {
       if (pieceId === next.id) {
@@ -224,11 +274,23 @@ export function createGalleryShell(
       target?.tagName === 'INPUT' ||
       target?.tagName === 'SELECT' ||
       target?.tagName === 'TEXTAREA';
+    const isButton = target?.tagName === 'BUTTON';
 
     if ((event.key === 'r' || event.key === 'R') && !isInput) {
       event.preventDefault();
-      currentHandle?.reset();
-      announce(`Reset ${currentPiece?.title ?? 'piece'}`);
+      triggerReset();
+      return;
+    }
+
+    if (event.key === ' ' && !isInput && !isButton && currentPiece?.resetLabel === 'New') {
+      event.preventDefault();
+      triggerReset();
+      return;
+    }
+
+    if ((event.key === 's' || event.key === 'S') && !isInput) {
+      event.preventDefault();
+      saveCurrentImage();
       return;
     }
 

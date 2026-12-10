@@ -259,25 +259,38 @@ body {
   }
 }
 
-/* Keep 320px/390px narrow viewports crisp: switcher left, Reset right, hint underneath */
-@media (max-width: 38rem) {
+/* Keep 320px/390px narrow viewports crisp: full-width switcher row 1, hint + actions row 2 */
+@media (max-width: 44rem) {
+  .strip {
+    row-gap: var(--space-2);
+  }
+
   .strip-identity {
     display: contents;
   }
 
   .strip-switcher {
-    grid-column: 1;
+    grid-column: 1 / -1;
     grid-row: 1;
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+
+  .strip-tab {
+    padding: 0 7px;
+    font-size: var(--type-small-size);
+  }
+
+  .strip-hint {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
   }
 
   .strip-actions {
     grid-column: 2;
-    grid-row: 1;
-  }
-
-  .strip-hint {
-    grid-column: 1 / -1;
     grid-row: 2;
+    justify-self: end;
   }
 }
 
