@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { parseCssColor, readCssToken, type RgbColor } from '../art-utils.ts';
 
-export interface PhaseMaterialUniforms {
+export interface TideMaterialUniforms {
   [uniform: string]: THREE.IUniform<unknown>;
   uTime: THREE.IUniform<number>;
   uIsLight: THREE.IUniform<number>;
@@ -23,17 +23,17 @@ function rgbToThreeColor(rgb: RgbColor): THREE.Color {
   return new THREE.Color().setRGB(rgb.r / 255, rgb.g / 255, rgb.b / 255, THREE.SRGBColorSpace);
 }
 
-export function readPhaseThreeColors() {
-  const groundCss = readCssToken('--phase-ground');
+export function readTideThreeColors() {
+  const groundCss = readCssToken('--tide-ground');
   return {
     groundCss,
     ground: rgbToThreeColor(parseCssColor(groundCss)),
-    paper: rgbToThreeColor(parseCssColor(readCssToken('--phase-paper'))),
-    frame: rgbToThreeColor(parseCssColor(readCssToken('--phase-frame'))),
-    crest: rgbToThreeColor(parseCssColor(readCssToken('--phase-ink-crest'))),
-    primary: rgbToThreeColor(parseCssColor(readCssToken('--phase-ink-primary'))),
-    secondary: rgbToThreeColor(parseCssColor(readCssToken('--phase-ink-secondary'))),
-    trough: rgbToThreeColor(parseCssColor(readCssToken('--phase-ink-trough'))),
+    paper: rgbToThreeColor(parseCssColor(readCssToken('--tide-paper'))),
+    frame: rgbToThreeColor(parseCssColor(readCssToken('--tide-frame'))),
+    crest: rgbToThreeColor(parseCssColor(readCssToken('--tide-ink-crest'))),
+    primary: rgbToThreeColor(parseCssColor(readCssToken('--tide-ink-primary'))),
+    secondary: rgbToThreeColor(parseCssColor(readCssToken('--tide-ink-secondary'))),
+    trough: rgbToThreeColor(parseCssColor(readCssToken('--tide-ink-trough'))),
   };
 }
 
@@ -222,15 +222,15 @@ const FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
-export function createPhaseMaterial(): {
+export function createTideMaterial(): {
   material: THREE.ShaderMaterial;
-  uniforms: PhaseMaterialUniforms;
+  uniforms: TideMaterialUniforms;
   syncTheme: (isLight: boolean) => { groundCss: string; ground: THREE.Color };
 } {
-  const initial = readPhaseThreeColors();
+  const initial = readTideThreeColors();
   const isLightInit = document.documentElement.dataset.theme !== 'dark';
 
-  const uniforms: PhaseMaterialUniforms = {
+  const uniforms: TideMaterialUniforms = {
     uTime: { value: 0 },
     uIsLight: { value: isLightInit ? 1 : 0 },
     uLineDensity: { value: 96 },
@@ -255,7 +255,7 @@ export function createPhaseMaterial(): {
   });
 
   const syncTheme = (isLight: boolean) => {
-    const c = readPhaseThreeColors();
+    const c = readTideThreeColors();
     uniforms.uIsLight.value = isLight ? 1 : 0;
     uniforms.uPaper.value.copy(c.paper);
     uniforms.uFrame.value.copy(c.frame);

@@ -4,7 +4,8 @@ Algorithmic abstract art and interactive generative studies shaped directly on t
 
 ## Pieces
 
-- **Phase** — Monochrome 3D sculptable silk-wave material built with Three.js and custom GLSL caustic shaders. Drag to mold raised ridges, right-drag (or Shift+drag) to carve valleys, tap to send physical shockwaves, press **New** (`R` or `Space`) for a fresh cast, or **Save** (`S`) to export PNG.
+- **Phase** — Translucent 3D monochrome optical-thread sculpture in Three.js that morphs continuously across **Veil**, **Orb**, **Loop**, and **Vessel**. Drag threads to mold ridges, press and hold to pinch a caustic knot, release or tap for shockwaves, right-drag (or drag open space) to orbit 360°, scrub the bottom rail or scroll to morph into hybrid forms, press **New** (`R` / `Space`) for a fresh harmonic cast, or **Save** (`S`) for PNG.
+- **Tide** — Sculptable 3D monochrome liquid-silk water canvas in Three.js with anisotropic studio lighting and damped 2D wave ripples. Drag to mold, right-drag (or `Shift` + drag) to carve, tap to ripple.
 - **Cleave** — Fluid light-field slabs packed in a buoyant room. Drag or fling slabs and bank off walls to shift the light world.
 - **Accordion** — Spring-hinged architectural wall of luminous gradient blocks. Drag any seam or face to stretch proportions, or tap to unfurl.
 

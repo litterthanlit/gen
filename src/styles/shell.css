@@ -305,3 +305,90 @@ body {
   white-space: nowrap;
   border: 0;
 }
+
+/* Whisper-quiet bottom morph scrub rail for Phase */
+.morph-rail {
+  position: absolute;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-control);
+  background: var(--control-bg);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ew-resize;
+}
+
+.morph-rail-track {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.morph-rail-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 24px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--fg);
+  transform: translateX(0);
+  will-change: transform;
+}
+
+.morph-stop {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-sm);
+  min-width: 58px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--type-small-size);
+  line-height: 1;
+  letter-spacing: var(--type-small-tracking);
+  font-weight: var(--weight-title);
+  cursor: pointer;
+  transition:
+    opacity var(--dur-responsive) var(--ease-out),
+    transform var(--dur-responsive) var(--ease-out);
+}
+
+.morph-stop:hover {
+  color: var(--fg);
+}
+
+.morph-stop[aria-pressed="true"] {
+  color: var(--fg);
+}
+
+.morph-stop:focus-visible {
+  outline: calc(var(--hairline) * 2) solid var(--focus);
+  outline-offset: calc(var(--hairline) * 2);
+}
+
+@media (max-width: 30rem) {
+  .morph-stop {
+    min-width: 52px;
+    padding: 0 var(--space-2);
+  }
+}

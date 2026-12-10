@@ -1,24 +1,62 @@
 import * as THREE from 'three';
 import type { PieceDefinition, PieceMountContext, PieceTheme } from '../../gallery/types.ts';
-import { clamp, formatSeed, lerp, randomSeed } from '../art-utils.ts';
-import { createPhaseMaterial } from './material.ts';
-import { SculptSimulation } from './simulation.ts';
+import { clamp, createPrng, formatSeed, lerp, randInt, randRange, randomSeed } from '../art-utils.ts';
+import {
+  buildOpticalThreadGeometry,
+  createPhaseThreadMaterial,
+  MAX_MOLD_NODES,
+} from './shader.ts';
+
+const FORM_NAMES = ['Veil', 'Orb', 'Loop', 'Vessel'] as const;
+
+interface MoldNodeState {
+  pos: THREE.Vector3;
+  dir: THREE.Vector3;
+  strength: number;
+}
 
 export const phasePiece: PieceDefinition = {
   id: 'phase',
   title: 'Phase',
-  hint: 'Drag to mold · right-drag to carve · tap to ripple',
+  hint: 'Drag to mold · hold to pinch · scroll to morph',
   theme: 'dark',
   resetLabel: 'New',
 
   mount(context: PieceMountContext) {
-    const { stage, getTopInset, prefersReducedMotion } = context;
+    const { stage, getTopInset, announce, prefersReducedMotion } = context;
 
     const canvas = document.createElement('canvas');
     canvas.className = 'stage-canvas';
     canvas.id = 'phase-canvas';
-    canvas.setAttribute('aria-label', 'Phase interactive 3D monochrome sculptable silk-wave material');
+    canvas.setAttribute('aria-label', 'Phase translucent 3D monochrome optical-thread sculpture');
     stage.appendChild(canvas);
+
+    // Whisper-quiet scrubbable bottom morph rail
+    const rail = document.createElement('div');
+    rail.className = 'morph-rail';
+    rail.id = 'phase-morph-rail';
+    rail.setAttribute('role', 'group');
+    rail.setAttribute('aria-label', 'Sculpture form morph');
+
+    const track = document.createElement('div');
+    track.className = 'morph-rail-track';
+    const thumb = document.createElement('div');
+    thumb.className = 'morph-rail-thumb';
+    track.appendChild(thumb);
+
+    const stopButtons: HTMLButtonElement[] = [];
+    FORM_NAMES.forEach((label, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'morph-stop';
+      btn.id = `phase-form-${label.toLowerCase()}`;
+      btn.textContent = label;
+      btn.setAttribute('aria-pressed', idx === 1 ? 'true' : 'false');
+      stopButtons.push(btn);
+      rail.appendChild(btn);
+    });
+    rail.appendChild(track);
+    stage.appendChild(rail);
 
     const renderer = new THREE.WebGLRenderer({
       canvas,
@@ -28,52 +66,18 @@ export const phasePiece: PieceDefinition = {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.08;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(30, 1.6, 0.1, 40);
+    const camera = new THREE.PerspectiveCamera(34, 1.6, 0.1, 40);
 
-    // Sculptable material slab & physics simulation
-    const sim = new SculptSimulation(152, 104, 4.6, 3.0);
-    let editionCounter = 0;
-    sim.reseed(randomSeed(), editionCounter);
+    const geometry = buildOpticalThreadGeometry(132, 220, 44, 96);
+    const { material, uniforms, syncTheme } = createPhaseThreadMaterial();
 
-    const geometry = new THREE.PlaneGeometry(
-      sim.widthWorld,
-      sim.heightWorld,
-      sim.cols - 1,
-      sim.rows - 1,
-    );
-
-    // Note: PlaneGeometry vertices run top-to-bottom (row 0 = +Y, row rows-1 = -Y),
-    // which maps cleanly to our simulation grid (v=0..1). Add custom curvature attribute.
-    const curvatureAttr = new THREE.BufferAttribute(new Float32Array(sim.count), 1);
-    curvatureAttr.setUsage(THREE.DynamicDrawUsage);
-    geometry.setAttribute('aCurvature', curvatureAttr);
-
-    const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
-    posAttr.setUsage(THREE.DynamicDrawUsage);
-    const normalAttr = geometry.getAttribute('normal') as THREE.BufferAttribute;
-    normalAttr.setUsage(THREE.DynamicDrawUsage);
-
-    const { material, uniforms, syncTheme } = createPhaseMaterial();
-    const syncUniformsToSim = () => {
-      uniforms.uLineDensity.value = sim.lineDensity;
-      uniforms.uWarpStrength.value = sim.warpStrength;
-      uniforms.uEchoPhase.value = sim.echoPhase;
-    };
-    syncUniformsToSim();
-
-    const slabGroup = new THREE.Group();
-    const slabMesh = new THREE.Mesh(geometry, material);
-    slabGroup.add(slabMesh);
-
-    // Invisible flat hit-plane aligned with the slab for rock-solid 1:1 pointer raycasting
-    const hitGeo = new THREE.PlaneGeometry(sim.widthWorld, sim.heightWorld, 1, 1);
-    const hitMat = new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide });
-    const hitPlane = new THREE.Mesh(hitGeo, hitMat);
-    slabGroup.add(hitPlane);
-    scene.add(slabGroup);
+    const sculptureGroup = new THREE.Group();
+    const threadLines = new THREE.LineSegments(geometry, material);
+    sculptureGroup.add(threadLines);
+    scene.add(sculptureGroup);
 
     let isLightMode = document.documentElement.dataset.theme !== 'dark';
     const applyTheme = (light: boolean) => {
@@ -84,20 +88,125 @@ export const phasePiece: PieceDefinition = {
     };
     applyTheme(isLightMode);
 
-    // Responsive viewport & framing
-    let viewW = 1;
-    let viewH = 1;
-    let basePitch = -0.17;
-    let userPitchOffset = 0;
-    let targetYaw = 0;
-    let targetPitch = basePitch;
-    let smoothYaw = 0;
-    let smoothPitch = basePitch;
+    // Seeded harmonic voice
+    let currentSeed = randomSeed();
+    function applyHarmonicSeed(seed: number): void {
+      currentSeed = seed;
+      const rng = createPrng(seed);
+      uniforms.uHarmA.value = randInt(rng, 2, 5);
+      uniforms.uHarmB.value = randRange(rng, 1.8, 3.8);
+      uniforms.uTwist.value = rng() > 0.5 ? 1.5 : 2.5;
+    }
+    applyHarmonicSeed(currentSeed);
 
+    // Morph state (0 = Veil, 1 = Orb, 2 = Loop, 3 = Vessel; starts heroically at Orb)
+    let morph = 1.0;
+    let targetMorph = 1.0;
+    let morphVel = 0;
+    let railScrubbing = false;
+
+    function syncRailUi(): void {
+      const nearest = Math.round(clamp(morph, 0, FORM_NAMES.length - 1));
+      for (let i = 0; i < stopButtons.length; i++) {
+        stopButtons[i].setAttribute('aria-pressed', i === nearest ? 'true' : 'false');
+      }
+      const trackW = track.getBoundingClientRect().width;
+      if (trackW > 0) {
+        const thumbW = Math.max(24, Math.round(trackW / FORM_NAMES.length) - 8);
+        thumb.style.width = `${thumbW}px`;
+        const maxX = Math.max(0, trackW - thumbW);
+        const frac = clamp(morph / (FORM_NAMES.length - 1), 0, 1);
+        thumb.style.transform = `translateX(${(frac * maxX).toFixed(2)}px)`;
+      }
+    }
+
+    function morphTo(nextVal: number, announceLabel?: string): void {
+      targetMorph = clamp(nextVal, 0, FORM_NAMES.length - 1);
+      if (prefersReducedMotion()) {
+        morph = targetMorph;
+        morphVel = 0;
+        syncRailUi();
+      }
+      if (announceLabel) {
+        announce(announceLabel);
+      }
+      ensureLoop();
+    }
+
+    // Rail pointer scrub + click handling
+    let railPointerId: number | null = null;
+    let railStartX = 0;
+    let railDragged = false;
+
+    function scrubFromClientX(clientX: number): void {
+      const rect = rail.getBoundingClientRect();
+      const pad = 16;
+      const frac = clamp((clientX - (rect.left + pad)) / Math.max(1, rect.width - pad * 2), 0, 1);
+      targetMorph = frac * (FORM_NAMES.length - 1);
+      morph = targetMorph;
+      morphVel = 0;
+      syncRailUi();
+      ensureLoop();
+    }
+
+    const onRailPointerDown = (event: PointerEvent): void => {
+      railPointerId = event.pointerId;
+      railStartX = event.clientX;
+      railDragged = false;
+      railScrubbing = true;
+      userTookControl = true;
+      rail.setPointerCapture(event.pointerId);
+    };
+
+    const onRailPointerMove = (event: PointerEvent): void => {
+      if (railPointerId !== event.pointerId) return;
+      if (Math.abs(event.clientX - railStartX) > 5) {
+        railDragged = true;
+      }
+      if (railDragged) {
+        scrubFromClientX(event.clientX);
+      }
+    };
+
+    const onRailPointerUp = (event: PointerEvent): void => {
+      if (railPointerId !== event.pointerId) return;
+      if (!railDragged) {
+        const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.morph-stop');
+        const idx = btn ? stopButtons.indexOf(btn) : -1;
+        if (idx >= 0) {
+          morphTo(idx, FORM_NAMES[idx]);
+        } else {
+          scrubFromClientX(event.clientX);
+        }
+      }
+      if (rail.hasPointerCapture(event.pointerId)) {
+        rail.releasePointerCapture(event.pointerId);
+      }
+      railPointerId = null;
+      railScrubbing = false;
+    };
+
+    rail.addEventListener('pointerdown', onRailPointerDown);
+    rail.addEventListener('pointermove', onRailPointerMove);
+    rail.addEventListener('pointerup', onRailPointerUp);
+    rail.addEventListener('pointercancel', onRailPointerUp);
+
+    // Keyboard button activation for accessibility
+    stopButtons.forEach((btn, idx) => {
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          userTookControl = true;
+          morphTo(idx, FORM_NAMES[idx]);
+        }
+      });
+    });
+
+    // Camera & viewport layout
     function syncViewport(): void {
       const rect = stage.getBoundingClientRect();
-      viewW = Math.max(320, rect.width || window.innerWidth);
-      viewH = Math.max(240, rect.height || window.innerHeight);
+      const viewW = Math.max(320, rect.width || window.innerWidth);
+      const viewH = Math.max(240, rect.height || window.innerHeight);
       const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
 
       renderer.setPixelRatio(dpr);
@@ -107,100 +216,111 @@ export const phasePiece: PieceDefinition = {
       camera.aspect = aspect;
       camera.updateProjectionMatrix();
 
-      // Fit the 3D slab cleanly inside the available viewport below the quiet top strip
-      const topInsetFrac = getTopInset() / viewH;
+      // Ensure wide Veil (width ~4.6) and tall Vessel/Orb (~3.1) fit with calm gallery breathing room
       const fovRad = THREE.MathUtils.degToRad(camera.fov);
-      const tanHalfFov = Math.tan(fovRad * 0.5);
+      const tanHalf = Math.tan(fovRad * 0.5);
+      const topInsetFrac = getTopInset() / viewH;
+      const bottomRailFrac = 68 / viewH;
+      const usableHFrac = Math.max(0.55, 1 - topInsetFrac - bottomRailFrac);
 
-      const padW = viewW < 520 ? 1.1 : 1.18;
-      const padH = viewW < 520 ? 1.24 : 1.22;
-      const distForHeight = (sim.heightWorld * 0.5 * padH) / (tanHalfFov * (1 - topInsetFrac * 0.85));
-      const distForWidth = (sim.widthWorld * 0.5 * padW) / (tanHalfFov * aspect);
-      const dist = Math.max(distForHeight, distForWidth);
+      const distH = 1.95 / (tanHalf * usableHFrac);
+      const distW = 2.65 / (tanHalf * aspect);
+      const dist = Math.max(distH, distW);
 
       camera.position.set(0, 0, dist);
       camera.lookAt(0, 0, 0);
 
-      // Shift slab slightly downward in world units to center below the top strip
-      const visibleWorldH = 2 * dist * tanHalfFov;
-      slabGroup.position.set(0, -topInsetFrac * visibleWorldH * 0.36, 0);
+      const visibleWorldH = 2 * dist * tanHalf;
+      const verticalOffset = (bottomRailFrac - topInsetFrac) * visibleWorldH * 0.34;
+      sculptureGroup.position.set(0, verticalOffset, 0);
+      syncRailUi();
     }
 
-    // Raycaster & pointer molding session
+    // 3D rotation, inertia, mold nodes, pinch & shockwave state
+    let yaw = 0.24;
+    let pitch = 0.14;
+    let velYaw = 0;
+    let velPitch = 0;
+    let userTookControl = false;
+
+    const moldNodes: MoldNodeState[] = [];
+    for (let i = 0; i < MAX_MOLD_NODES; i++) {
+      moldNodes.push({
+        pos: new THREE.Vector3(),
+        dir: new THREE.Vector3(),
+        strength: 0,
+      });
+    }
+    let nextMoldIdx = 0;
+
+    // Raycasting helpers onto a dynamic camera-facing plane & interaction sphere
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
+    const interactionPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    const hitWorld = new THREE.Vector3();
+    const hitLocal = new THREE.Vector3();
+    const prevLocal = new THREE.Vector3();
+    const invMatrix = new THREE.Matrix4();
+    const worldSphere = new THREE.Sphere(new THREE.Vector3(), 1.95);
 
-    let pointerInside = false;
-    let pointerDown = false;
     let activePointerId: number | null = null;
-    let carveMode = false;
+    let interactionMode: 'none' | 'mold' | 'orbit' = 'none';
+    let hoverActive = false;
+    let hoverStrength = 0;
+    let pinchStrength = 0;
+    let downTime = 0;
     let downX = 0;
     let downY = 0;
-    let dragTravel = 0;
-    let lastHitUv: { u: number; v: number } | null = null;
-    let pointerStrength = 0;
+    let lastClientX = 0;
+    let lastClientY = 0;
+    let travelPx = 0;
+    let hasPrevLocal = false;
 
-    function raycastSlab(clientX: number, clientY: number): { u: number; v: number } | null {
+    function projectPointer(clientX: number, clientY: number): {
+      local: THREE.Vector3;
+      onSculpture: boolean;
+    } {
       const rect = canvas.getBoundingClientRect();
-      const x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-      const y = -(((clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1);
-      ndc.set(x, y);
-
-      // Gentle parallax target across viewport
-      targetYaw = clamp(x * 0.085, -0.1, 0.1);
-      targetPitch = clamp(basePitch + userPitchOffset - y * 0.055, -0.44, 0.16);
-
-      slabGroup.updateMatrixWorld(true);
+      ndc.set(
+        ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+        -(((clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1),
+      );
       raycaster.setFromCamera(ndc, camera);
-      const hits = raycaster.intersectObject(hitPlane, false);
-      if (hits.length === 0 || !hits[0].uv) return null;
 
-      // PlaneGeometry UV v runs 0 (bottom) -> 1 (top), while grid row 0 is top (+Y),
-      // so flip v to align 1:1 with simulation row index!
-      return {
-        u: clamp(hits[0].uv.x, 0, 1),
-        v: clamp(1 - hits[0].uv.y, 0, 1),
-      };
+      // Check proximity to floating sculpture bounds (wider when in Veil form)
+      const veilFactor = 1 - clamp(morph, 0, 1);
+      worldSphere.center.copy(sculptureGroup.position);
+      worldSphere.radius = lerp(1.75, 2.55, veilFactor);
+      const onSphere = raycaster.ray.intersectSphere(worldSphere, hitWorld) !== null;
+
+      interactionPlane.setFromNormalAndCoplanarPoint(
+        new THREE.Vector3(0, 0, 1),
+        sculptureGroup.position,
+      );
+      if (!onSphere) {
+        raycaster.ray.intersectPlane(interactionPlane, hitWorld);
+      }
+
+      sculptureGroup.updateMatrixWorld(true);
+      invMatrix.copy(sculptureGroup.matrixWorld).invert();
+      hitLocal.copy(hitWorld).applyMatrix4(invMatrix);
+      return { local: hitLocal.clone(), onSculpture: onSphere };
     }
 
-    function stampStroke(
-      from: { u: number; v: number },
-      to: { u: number; v: number },
-      sculpting: boolean,
-      carve: boolean,
-    ): void {
-      const du = to.u - from.u;
-      const dv = to.v - from.v;
-      const dist = Math.hypot(du, dv);
-      const steps = Math.max(1, Math.min(18, Math.ceil(dist / 0.014)));
-      const dirSign = carve ? -1 : 1;
+    function triggerPulseAt(localPos: THREE.Vector3, amp = 1.0): void {
+      uniforms.uPulsePos.value.copy(localPos);
+      uniforms.uPulseAge.value = 0;
+      uniforms.uPulseAmp.value = amp;
+    }
 
-      for (let s = 1; s <= steps; s++) {
-        const k = s / steps;
-        const u = lerp(from.u, to.u, k);
-        const v = lerp(from.v, to.v, k);
-        if (sculpting) {
-          sim.applyBrush(
-            u,
-            v,
-            du / steps,
-            dv / steps,
-            0.115,
-            dirSign * (0.024 / Math.sqrt(steps)),
-            dirSign * (0.018 / Math.sqrt(steps)),
-          );
-        } else {
-          // Hover: gentle magnetic wake without permanently deforming the user's sculpture
-          sim.applyBrush(
-            u,
-            v,
-            du / steps,
-            dv / steps,
-            0.088,
-            0,
-            Math.min(0.016, dist * 0.35),
-          );
-        }
+    function addMoldPull(pos: THREE.Vector3, delta: THREE.Vector3): void {
+      const node = moldNodes[nextMoldIdx];
+      nextMoldIdx = (nextMoldIdx + 1) % MAX_MOLD_NODES;
+      node.pos.copy(pos);
+      const len = delta.length();
+      if (len > 0.001) {
+        node.dir.copy(delta).divideScalar(len);
+        node.strength = clamp(len * 2.2, 0.14, 0.62);
       }
     }
 
@@ -210,91 +330,114 @@ export const phasePiece: PieceDefinition = {
 
     const onPointerDown = (event: PointerEvent): void => {
       if (activePointerId !== null) return;
-      const uv = raycastSlab(event.clientX, event.clientY);
-      if (!uv) return;
-
+      userTookControl = true;
       activePointerId = event.pointerId;
-      pointerDown = true;
-      pointerInside = true;
-      carveMode = event.button === 2 || event.shiftKey;
+      downTime = performance.now();
       downX = event.clientX;
       downY = event.clientY;
-      dragTravel = 0;
-      lastHitUv = uv;
-      uniforms.uPointerUv.value.set(uv.u, 1 - uv.v);
+      lastClientX = event.clientX;
+      lastClientY = event.clientY;
+      travelPx = 0;
+
+      const proj = projectPointer(event.clientX, event.clientY);
+      const forceOrbit = event.button === 2 || event.shiftKey || !proj.onSculpture;
+      interactionMode = forceOrbit ? 'orbit' : 'mold';
+
+      prevLocal.copy(proj.local);
+      hasPrevLocal = true;
+      uniforms.uHoverPos.value.copy(proj.local);
+      uniforms.uPinchPos.value.copy(proj.local);
+
       canvas.setPointerCapture(event.pointerId);
       canvas.setAttribute('data-cursor', 'grabbing');
-
-      // Initial tactile press impression
-      const sign = carveMode ? -1 : 1;
-      sim.applyBrush(uv.u, uv.v, 0, 0, 0.11, sign * 0.032, sign * 0.045);
       ensureLoop();
     };
 
     const onPointerMove = (event: PointerEvent): void => {
-      const uv = raycastSlab(event.clientX, event.clientY);
-      if (!uv) {
-        if (!pointerDown) {
-          pointerInside = false;
-          lastHitUv = null;
-          canvas.removeAttribute('data-cursor');
-        }
-        return;
-      }
+      const proj = projectPointer(event.clientX, event.clientY);
+      hoverActive = proj.onSculpture;
+      uniforms.uHoverPos.value.copy(proj.local);
 
-      pointerInside = true;
-      uniforms.uPointerUv.value.set(uv.u, 1 - uv.v);
+      if (activePointerId === event.pointerId) {
+        const dx = event.clientX - lastClientX;
+        const dy = event.clientY - lastClientY;
+        lastClientX = event.clientX;
+        lastClientY = event.clientY;
+        travelPx += Math.hypot(dx, dy);
 
-      if (pointerDown && activePointerId === event.pointerId) {
-        dragTravel += Math.hypot(event.clientX - downX, event.clientY - downY);
-        downX = event.clientX;
-        downY = event.clientY;
-        const from = lastHitUv ?? uv;
-        stampStroke(from, uv, true, carveMode);
-        lastHitUv = uv;
-        canvas.setAttribute('data-cursor', 'grabbing');
-        ensureLoop();
-      } else if (!prefersReducedMotion()) {
-        if (lastHitUv) {
-          stampStroke(lastHitUv, uv, false, false);
+        if (interactionMode === 'orbit') {
+          yaw += dx * 0.0068;
+          pitch = clamp(pitch + dy * 0.0058, -1.25, 1.25);
+          velYaw = dx * 0.0045;
+          velPitch = dy * 0.0038;
+        } else if (interactionMode === 'mold') {
+          uniforms.uPinchPos.value.copy(proj.local);
+          if (hasPrevLocal) {
+            const delta = proj.local.clone().sub(prevLocal);
+            if (delta.length() > 0.045) {
+              addMoldPull(proj.local, delta);
+              prevLocal.copy(proj.local);
+            }
+          }
+          // Subtle tactile rotational give while molding threads
+          yaw += dx * 0.0014;
+          pitch = clamp(pitch + dy * 0.0011, -1.1, 1.1);
         }
-        lastHitUv = uv;
-        canvas.setAttribute('data-cursor', 'grab');
         ensureLoop();
+      } else {
+        canvas.setAttribute('data-cursor', proj.onSculpture ? 'grab' : 'move');
       }
     };
 
     const onPointerUp = (event: PointerEvent): void => {
       if (activePointerId !== event.pointerId) return;
-      const uv = raycastSlab(event.clientX, event.clientY) ?? lastHitUv;
-      if (dragTravel < 8 && uv && !prefersReducedMotion()) {
-        // Crisp tap triggers a physical shockwave across the sculpted topography
-        sim.triggerRipple(uv.u, uv.v, carveMode ? -0.24 : 0.24);
+      const proj = projectPointer(event.clientX, event.clientY);
+      const heldMs = performance.now() - downTime;
+
+      if (!prefersReducedMotion()) {
+        if (interactionMode === 'mold' && (travelPx < 10 || heldMs > 240)) {
+          // Releasing a pinch or tapping sends a luminous caustic shockwave across all threads
+          triggerPulseAt(proj.local, heldMs > 240 ? 1.15 : 0.85);
+        }
       }
+
       if (canvas.hasPointerCapture(event.pointerId)) {
         canvas.releasePointerCapture(event.pointerId);
       }
       activePointerId = null;
-      pointerDown = false;
-      carveMode = false;
-      canvas.setAttribute('data-cursor', pointerInside ? 'grab' : '');
+      interactionMode = 'none';
+      hasPrevLocal = false;
+      canvas.setAttribute('data-cursor', hoverActive ? 'grab' : 'move');
     };
 
     const onPointerLeave = (): void => {
-      if (pointerDown) return;
-      pointerInside = false;
-      lastHitUv = null;
-      targetYaw = 0;
-      targetPitch = basePitch + userPitchOffset;
+      if (activePointerId !== null) return;
+      hoverActive = false;
       canvas.removeAttribute('data-cursor');
     };
 
     const onWheel = (event: WheelEvent): void => {
-      if (prefersReducedMotion()) return;
       event.preventDefault();
-      userPitchOffset = clamp(userPitchOffset + event.deltaY * 0.00045, -0.28, 0.28);
-      targetPitch = clamp(basePitch + userPitchOffset, -0.44, 0.16);
+      userTookControl = true;
+      const delta = event.deltaY * 0.0014;
+      targetMorph = clamp(targetMorph + delta, 0, FORM_NAMES.length - 1);
+      if (prefersReducedMotion()) {
+        morph = targetMorph;
+        syncRailUi();
+        renderFrame(0);
+      }
       ensureLoop();
+    };
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const t = event.target as HTMLElement | null;
+      if (t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA') return;
+      if (event.key >= '1' && event.key <= '4') {
+        const idx = Number(event.key) - 1;
+        userTookControl = true;
+        morphTo(idx, FORM_NAMES[idx]);
+      }
     };
 
     canvas.addEventListener('contextmenu', onContextMenu);
@@ -304,6 +447,7 @@ export const phasePiece: PieceDefinition = {
     window.addEventListener('pointercancel', onPointerUp);
     canvas.addEventListener('pointerleave', onPointerLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
 
     // Animation loop
     let rafId = 0;
@@ -313,39 +457,78 @@ export const phasePiece: PieceDefinition = {
 
     function renderFrame(dt: number): void {
       const reduced = prefersReducedMotion();
+
       if (!reduced) {
         elapsed += dt;
-        introFade = Math.min(1, introFade + dt * 2.2);
-        smoothYaw = lerp(smoothYaw, targetYaw, Math.min(1, dt * 4.5));
-        smoothPitch = lerp(smoothPitch, targetPitch, Math.min(1, dt * 4.5));
-        pointerStrength = lerp(
-          pointerStrength,
-          pointerDown ? 1.0 : pointerInside ? 0.55 : 0,
-          Math.min(1, dt * 5.5),
+        introFade = Math.min(1, introFade + dt * 2.4);
+
+        // Spring-damped continuous morph unless actively scrubbing 1:1
+        if (!railScrubbing) {
+          const diff = targetMorph - morph;
+          const force = diff * 26 - morphVel * 8.2;
+          morphVel += force * dt;
+          morph = clamp(morph + morphVel * dt, 0, FORM_NAMES.length - 1);
+          if (Math.abs(diff) < 0.0008 && Math.abs(morphVel) < 0.002) {
+            morph = targetMorph;
+            morphVel = 0;
+          }
+          syncRailUi();
+        }
+
+        // Calm studio gallery rotation stops permanently once user grabs/interacts
+        if (!userTookControl) {
+          yaw += dt * 0.14;
+          pitch = 0.16 + Math.sin(elapsed * 0.25) * 0.06;
+        } else if (interactionMode !== 'orbit') {
+          yaw += velYaw;
+          pitch = clamp(pitch + velPitch, -1.25, 1.25);
+          const drag = Math.pow(0.06, dt);
+          velYaw *= drag;
+          velPitch *= drag;
+        }
+
+        // Hover & press-and-hold pinch envelope
+        hoverStrength = lerp(
+          hoverStrength,
+          hoverActive && interactionMode === 'none' ? 1.0 : 0.0,
+          Math.min(1, dt * 6.0),
         );
+        const isPinching =
+          interactionMode === 'mold' &&
+          travelPx < 14 &&
+          performance.now() - downTime > 180;
+        pinchStrength = lerp(pinchStrength, isPinching ? 1.0 : 0.0, Math.min(1, dt * 5.2));
+
+        // Gently relax sculpted 3D mold pulls over time so the form stays alive & elastic
+        const moldDecay = Math.pow(0.84, dt);
+        for (let i = 0; i < MAX_MOLD_NODES; i++) {
+          const n = moldNodes[i];
+          n.strength *= moldDecay;
+          if (n.strength < 0.002) n.strength = 0;
+          uniforms.uMoldPos.value[i].set(n.pos.x, n.pos.y, n.pos.z, n.strength);
+          uniforms.uMoldDir.value[i].set(n.dir.x, n.dir.y, n.dir.z, 0);
+        }
+
+        // Advance traveling shockwave ring
+        if (uniforms.uPulseAmp.value > 0.004) {
+          uniforms.uPulseAge.value += dt;
+          uniforms.uPulseAmp.value *= Math.pow(0.24, dt);
+          if (uniforms.uPulseAmp.value < 0.004) {
+            uniforms.uPulseAmp.value = 0;
+          }
+        }
       } else {
-        smoothYaw = 0;
-        smoothPitch = basePitch;
-        pointerStrength = 0;
         introFade = 1;
+        hoverStrength = 0;
+        pinchStrength = 0;
       }
 
-      slabGroup.rotation.set(smoothPitch, smoothYaw, 0);
+      sculptureGroup.rotation.set(pitch, yaw, 0);
 
-      sim.stepAndWriteGeometry(
-        dt,
-        elapsed,
-        reduced,
-        posAttr.array as Float32Array,
-        normalAttr.array as Float32Array,
-        curvatureAttr.array as Float32Array,
-      );
-      posAttr.needsUpdate = true;
-      normalAttr.needsUpdate = true;
-      curvatureAttr.needsUpdate = true;
-
-      uniforms.uTime.value = elapsed;
-      uniforms.uPointerActive.value = pointerStrength;
+      uniforms.uTime.value = reduced ? 0 : elapsed;
+      uniforms.uMorph.value = morph;
+      uniforms.uHoverStrength.value = hoverStrength;
+      uniforms.uPinchStrength.value = pinchStrength;
       uniforms.uIntro.value = introFade;
 
       renderer.render(scene, camera);
@@ -371,13 +554,15 @@ export const phasePiece: PieceDefinition = {
     }
 
     function regenerate(): void {
-      editionCounter++;
-      sim.reseed(randomSeed(), editionCounter);
-      syncUniformsToSim();
-      userPitchOffset = 0;
-      targetPitch = basePitch;
-      elapsed = 0;
-      introFade = prefersReducedMotion() ? 1 : 0.15;
+      applyHarmonicSeed(randomSeed());
+      for (const n of moldNodes) {
+        n.strength = 0;
+      }
+      uniforms.uPulseAmp.value = 0;
+      // Gently step to next form on New while casting fresh harmonic standing waves
+      const nextForm = (Math.round(targetMorph) + 1) % FORM_NAMES.length;
+      morphTo(nextForm, FORM_NAMES[nextForm]);
+      introFade = prefersReducedMotion() ? 1 : 0.25;
       renderFrame(0);
       ensureLoop();
     }
@@ -393,6 +578,10 @@ export const phasePiece: PieceDefinition = {
     renderFrame(0);
     ensureLoop();
 
+    // Suppress unused downX/downY lint while preserving clean gesture state
+    void downX;
+    void downY;
+
     return {
       reset() {
         regenerate();
@@ -403,11 +592,11 @@ export const phasePiece: PieceDefinition = {
       },
       exportImage() {
         try {
-          // Render fresh buffer synchronously so WebGL PNG export is always crisp and non-blank
           renderer.render(scene, camera);
+          const formSlug = FORM_NAMES[Math.round(clamp(morph, 0, FORM_NAMES.length - 1))].toLowerCase();
           return {
             dataUrl: renderer.domElement.toDataURL('image/png'),
-            filename: `gen-phase-${formatSeed(sim.seed)}.png`,
+            filename: `gen-phase-${formSlug}-${formatSeed(currentSeed)}.png`,
           };
         } catch {
           return null;
@@ -416,6 +605,10 @@ export const phasePiece: PieceDefinition = {
       destroy() {
         window.cancelAnimationFrame(rafId);
         resizeObserver.disconnect();
+        rail.removeEventListener('pointerdown', onRailPointerDown);
+        rail.removeEventListener('pointermove', onRailPointerMove);
+        rail.removeEventListener('pointerup', onRailPointerUp);
+        rail.removeEventListener('pointercancel', onRailPointerUp);
         canvas.removeEventListener('contextmenu', onContextMenu);
         canvas.removeEventListener('pointerdown', onPointerDown);
         canvas.removeEventListener('pointermove', onPointerMove);
@@ -423,11 +616,11 @@ export const phasePiece: PieceDefinition = {
         window.removeEventListener('pointercancel', onPointerUp);
         canvas.removeEventListener('pointerleave', onPointerLeave);
         canvas.removeEventListener('wheel', onWheel);
+        window.removeEventListener('keydown', onKeyDown);
         geometry.dispose();
         material.dispose();
-        hitGeo.dispose();
-        hitMat.dispose();
         renderer.dispose();
+        rail.remove();
         canvas.remove();
       },
     };
