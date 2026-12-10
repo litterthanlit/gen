@@ -161,116 +161,6 @@
   --acc-w4-t4-b: #9cf0c8;
   --acc-w4-t5-a: #212e6b;
   --acc-w4-t5-b: #8ba0e8;
-
-  /* Piece 03 · Drift palettes (6 curated pigment worlds for curl-noise flow fields) */
-  /* 0 · Siena & Cobalt */
-  --drift-p0-c0: #16233b;
-  --drift-p0-c1: #2454a8;
-  --drift-p0-c2: #c84b2c;
-  --drift-p0-c3: #e59a45;
-  --drift-p0-c4: #efe1c6;
-
-  /* 1 · Sumi & Vermilion */
-  --drift-p1-c0: #171618;
-  --drift-p1-c1: #d13b27;
-  --drift-p1-c2: #3e5768;
-  --drift-p1-c3: #d9a45b;
-  --drift-p1-c4: #ece3d3;
-
-  /* 2 · Spruce & Terracotta */
-  --drift-p2-c0: #132a24;
-  --drift-p2-c1: #2a6f5b;
-  --drift-p2-c2: #c95d3e;
-  --drift-p2-c3: #e3b868;
-  --drift-p2-c4: #dde8de;
-
-  /* 3 · Ultramarine & Rose */
-  --drift-p3-c0: #121842;
-  --drift-p3-c1: #1f45d6;
-  --drift-p3-c2: #d44d7a;
-  --drift-p3-c3: #f09a65;
-  --drift-p3-c4: #f2e5ea;
-
-  /* 4 · Glacier & Ochre */
-  --drift-p4-c0: #0f2233;
-  --drift-p4-c1: #1e7699;
-  --drift-p4-c2: #6cb8c9;
-  --drift-p4-c3: #d4943a;
-  --drift-p4-c4: #eaf0ee;
-
-  /* 5 · Oxblood & Indigo */
-  --drift-p5-c0: #261117;
-  --drift-p5-c1: #8f2535;
-  --drift-p5-c2: #354b8c;
-  --drift-p5-c3: #d47e4a;
-  --drift-p5-c4: #eee4d8;
-
-  /* Piece 04 · Order palettes (5 modernist plotter & color-plane print worlds) */
-  /* 0 · Bauhaus Vermilion */
-  --order-p0-c0: #1b2838;
-  --order-p0-c1: #d43d24;
-  --order-p0-c2: #214e9e;
-  --order-p0-c3: #e0a53c;
-  --order-p0-c4: #c9bfb0;
-
-  /* 1 · Albers Ochre */
-  --order-p1-c0: #29231d;
-  --order-p1-c1: #cc6d24;
-  --order-p1-c2: #e3a73b;
-  --order-p1-c3: #59726c;
-  --order-p1-c4: #d9cbb6;
-
-  /* 2 · Swiss Cobalt */
-  --order-p2-c0: #131c36;
-  --order-p2-c1: #1b49cf;
-  --order-p2-c2: #5496d6;
-  --order-p2-c3: #d95d43;
-  --order-p2-c4: #c8d2de;
-
-  /* 3 · Kyoto Pine */
-  --order-p3-c0: #16241d;
-  --order-p3-c1: #1f6b4e;
-  --order-p3-c2: #c94e32;
-  --order-p3-c3: #c79a42;
-  --order-p3-c4: #cdd4c5;
-
-  /* 4 · Monolith Graphite */
-  --order-p4-c0: #1f1d1b;
-  --order-p4-c1: #4d4741;
-  --order-p4-c2: #b87e35;
-  --order-p4-c3: #7d756c;
-  --order-p4-c4: #cfc8be;
-
-  /* Piece 05 · Phase palettes (5 optical interference & moiré worlds) */
-  /* 0 · Physichromie */
-  --phase-p0-c0: #1c4ed8;
-  --phase-p0-c1: #e04628;
-  --phase-p0-c2: #1fa39c;
-  --phase-p0-c3: #e8a438;
-
-  /* 1 · Aurora Harmonics */
-  --phase-p1-c0: #3938d6;
-  --phase-p1-c1: #d4429a;
-  --phase-p1-c2: #f08256;
-  --phase-p1-c3: #70b6eb;
-
-  /* 2 · Riley Slate & Bronze */
-  --phase-p2-c0: #1f242e;
-  --phase-p2-c1: #4b5d78;
-  --phase-p2-c2: #c27d38;
-  --phase-p2-c3: #99a7b8;
-
-  /* 3 · Coastal Moiré */
-  --phase-p3-c0: #0f4c6e;
-  --phase-p3-c1: #2390b8;
-  --phase-p3-c2: #e08b36;
-  --phase-p3-c3: #6ac9b8;
-
-  /* 4 · Nocturne Crimson */
-  --phase-p4-c0: #4a1e59;
-  --phase-p4-c1: #d43752;
-  --phase-p4-c2: #2b64d4;
-  --phase-p4-c3: #eda668;
 }
 
 @media (min-width: 40rem) {
@@ -355,21 +245,14 @@
   --acc-w4-t6-a: #12141c;
   --acc-w4-t6-b: #2b3145;
 
-  --drift-ground: #f4f1ec;
-  --drift-paper: #faf7f1;
-  --drift-ink: #1a1816;
-  --drift-frame: #dcd5ca;
-
-  --order-ground: #f4f1ec;
-  --order-paper: #fbf9f5;
-  --order-ink: #161412;
-  --order-ink-muted: #70685f;
-  --order-frame: #dcd5ca;
-
+  /* Phase monochrome tonal ramp (archival cotton rag & dense carbon ink) */
   --phase-ground: #f4f1ec;
-  --phase-paper: #faf8f3;
-  --phase-ink: #151412;
+  --phase-paper: #fbf9f5;
   --phase-frame: #dcd5ca;
+  --phase-ink-crest: #0c0b0a;
+  --phase-ink-primary: #22201e;
+  --phase-ink-secondary: #68635c;
+  --phase-ink-trough: #b8b2a8;
 }
 
 /* Darkroom world (warm carbon ground & quiet bone ink) */
@@ -440,21 +323,14 @@
   --acc-w4-t6-a: #dfe4ed;
   --acc-w4-t6-b: #f5f3ee;
 
-  --drift-ground: #0a0908;
-  --drift-paper: #101012;
-  --drift-ink: #f4efe6;
-  --drift-frame: #272422;
-
-  --order-ground: #0a0908;
-  --order-paper: #111010;
-  --order-ink: #f3eee6;
-  --order-ink-muted: #9a9187;
-  --order-frame: #292522;
-
-  --phase-ground: #0a0908;
-  --phase-paper: #0c0c10;
-  --phase-ink: #f5f2ec;
-  --phase-frame: #252328;
+  /* Phase monochrome tonal ramp (darkroom obsidian & brushed platinum silk) */
+  --phase-ground: #080809;
+  --phase-paper: #0b0b0d;
+  --phase-frame: #232224;
+  --phase-ink-crest: #faf8f4;
+  --phase-ink-primary: #d0ccc4;
+  --phase-ink-secondary: #75716c;
+  --phase-ink-trough: #2e2d2c;
 }
 
 @media (prefers-reduced-motion: reduce) {

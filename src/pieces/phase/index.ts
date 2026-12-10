@@ -9,6 +9,7 @@ import {
   formatSeed,
   lerp,
   mixRgb,
+  Noise2D,
   parseCssColor,
   randInt,
   randRange,
@@ -18,20 +19,18 @@ import {
   type RgbColor,
 } from '../art-utils.ts';
 
-interface PhaseWorldPalette {
-  colors: RgbColor[];
-}
-
-interface PhaseSurfacePalette {
+interface PhaseMonochromePalette {
   ground: RgbColor;
   groundCss: string;
   paper: RgbColor;
-  ink: RgbColor;
   frame: RgbColor;
-  worlds: PhaseWorldPalette[];
+  crest: RgbColor;
+  primary: RgbColor;
+  secondary: RgbColor;
+  trough: RgbColor;
 }
 
-type PhaseSystem = 'chromatic-moire' | 'nodal-rings' | 'chladni-contours';
+type WaveTopology = 'caustic-fold' | 'shear-rift' | 'lens-swell' | 'drapery-beat';
 
 interface WaveEmitter {
   x: number;
@@ -42,94 +41,122 @@ interface WaveEmitter {
   phase: number;
   orbitR: number;
   orbitSpeed: number;
+  decay: number;
 }
 
 interface PhaseComposition {
   seed: number;
-  worldIndex: number;
-  system: PhaseSystem;
+  topology: WaveTopology;
+  noise: Noise2D;
   emitters: WaveEmitter[];
   ribbonCount: number;
   tiltAngle: number;
-  chladniN: number;
-  chladniM: number;
-  chladniMix: number;
-  ringSpacing: number;
+  planeKx: number;
+  planeKy: number;
+  planeAmp: number;
+  shearAngle: number;
+  shearOffset: number;
+  echoShiftA: number;
+  echoShiftB: number;
 }
 
-const WORLD_COUNT = 5;
-const SYSTEMS: readonly PhaseSystem[] = ['chromatic-moire', 'nodal-rings', 'chladni-contours'];
+interface ShockPulse {
+  x: number;
+  y: number;
+  age: number;
+  maxAge: number;
+  strength: number;
+}
 
-function readPhasePalette(): PhaseSurfacePalette {
+const TOPOLOGIES: readonly WaveTopology[] = [
+  'caustic-fold',
+  'shear-rift',
+  'lens-swell',
+  'drapery-beat',
+];
+
+const SAMPLES_X = 144;
+const TONAL_BUCKETS = 9;
+
+function readPhasePalette(): PhaseMonochromePalette {
   const groundCss = readCssToken('--phase-ground');
-  const worlds: PhaseWorldPalette[] = [];
-  for (let w = 0; w < WORLD_COUNT; w++) {
-    const colors: RgbColor[] = [];
-    for (let c = 0; c < 4; c++) {
-      colors.push(parseCssColor(readCssToken(`--phase-p${w}-c${c}`)));
-    }
-    worlds.push({ colors });
-  }
   return {
     ground: parseCssColor(groundCss),
     groundCss,
     paper: parseCssColor(readCssToken('--phase-paper')),
-    ink: parseCssColor(readCssToken('--phase-ink')),
     frame: parseCssColor(readCssToken('--phase-frame')),
-    worlds,
+    crest: parseCssColor(readCssToken('--phase-ink-crest')),
+    primary: parseCssColor(readCssToken('--phase-ink-primary')),
+    secondary: parseCssColor(readCssToken('--phase-ink-secondary')),
+    trough: parseCssColor(readCssToken('--phase-ink-trough')),
   };
 }
 
-function generatePhaseComposition(
-  seed: number,
-  forcedWorld?: number,
-  forcedSystem?: number,
-): PhaseComposition {
+function generatePhaseComposition(seed: number, forcedTopology?: number): PhaseComposition {
   const rng = createPrng(seed);
-  const worldIndex = forcedWorld !== undefined ? forcedWorld % WORLD_COUNT : randInt(rng, 0, WORLD_COUNT - 1);
-  const system =
-    forcedSystem !== undefined
-      ? SYSTEMS[forcedSystem % SYSTEMS.length]
-      : SYSTEMS[randInt(rng, 0, SYSTEMS.length - 1)];
+  const noise = new Noise2D(seed ^ 0x6c8e9cf5);
+  const topology =
+    forcedTopology !== undefined
+      ? TOPOLOGIES[forcedTopology % TOPOLOGIES.length]
+      : TOPOLOGIES[randInt(rng, 0, TOPOLOGIES.length - 1)];
 
-  const emitterCount = system === 'nodal-rings' ? randInt(rng, 2, 3) : randInt(rng, 3, 4);
+  const emitterCount =
+    topology === 'lens-swell' ? 2 : topology === 'shear-rift' ? 3 : randInt(rng, 3, 4);
+
   const emitters: WaveEmitter[] = [];
   for (let i = 0; i < emitterCount; i++) {
+    const isPrimary = i === 0;
     emitters.push({
-      x: randRange(rng, 0.22, 0.78),
-      y: randRange(rng, 0.22, 0.78),
-      freq: randRange(rng, 16, 30),
-      amp: randRange(rng, 0.016, 0.032),
-      speed: randRange(rng, 0.55, 1.15) * (i % 2 === 0 ? 1 : -1),
+      x: randRange(rng, 0.2, 0.8),
+      y: randRange(rng, 0.2, 0.8),
+      freq:
+        topology === 'drapery-beat'
+          ? randRange(rng, 22, 34)
+          : topology === 'lens-swell'
+            ? randRange(rng, 14, 22)
+            : randRange(rng, 17, 29),
+      amp:
+        topology === 'caustic-fold'
+          ? randRange(rng, 0.026, 0.044)
+          : topology === 'lens-swell'
+            ? randRange(rng, 0.036, 0.056)
+            : randRange(rng, 0.02, 0.034),
+      speed: randRange(rng, 0.42, 0.88) * (i % 2 === 0 ? 1 : -1),
       phase: randRange(rng, 0, Math.PI * 2),
-      orbitR: randRange(rng, 0.04, 0.11),
-      orbitSpeed: randRange(rng, 0.14, 0.28) * (i % 2 === 0 ? 1 : -1),
+      orbitR: isPrimary ? randRange(rng, 0.045, 0.085) : randRange(rng, 0.035, 0.095),
+      orbitSpeed: randRange(rng, 0.11, 0.22) * (i % 2 === 0 ? 1 : -1),
+      decay: topology === 'lens-swell' ? randRange(rng, 1.4, 2.2) : randRange(rng, 0.9, 1.65),
     });
   }
 
-  // Distinct integer resonant mode pairs (n != m) for rich Chladni symmetry
-  const n = randInt(rng, 2, 6);
-  let m = randInt(rng, 3, 8);
-  if (m === n) m = n + 2;
+  const ribbonCount =
+    topology === 'drapery-beat'
+      ? randInt(rng, 88, 104)
+      : topology === 'caustic-fold'
+        ? randInt(rng, 72, 86)
+        : randInt(rng, 76, 92);
 
   return {
     seed,
-    worldIndex,
-    system,
+    topology,
+    noise,
     emitters,
-    ribbonCount: randInt(rng, 52, 68),
-    tiltAngle: randRange(rng, -0.22, 0.22),
-    chladniN: n,
-    chladniM: m,
-    chladniMix: randRange(rng, 0.45, 0.85) * (rng() > 0.5 ? 1 : -1),
-    ringSpacing: randRange(rng, 0.014, 0.021),
+    ribbonCount,
+    tiltAngle: randRange(rng, -0.18, 0.18),
+    planeKx: randRange(rng, 10, 19) * (rng() > 0.5 ? 1 : -1),
+    planeKy: randRange(rng, 6, 14) * (rng() > 0.5 ? 1 : -1),
+    planeAmp: topology === 'drapery-beat' ? randRange(rng, 0.018, 0.028) : randRange(rng, 0.009, 0.016),
+    shearAngle: randRange(rng, -0.75, 0.75),
+    shearOffset: randRange(rng, -0.15, 0.15),
+    echoShiftA: randRange(rng, 0.52, 0.78),
+    echoShiftB: randRange(rng, 1.12, 1.52),
   };
 }
 
 export const phasePiece: PieceDefinition = {
   id: 'phase',
   title: 'Phase',
-  hint: 'Move to shift the wave · tap to pin',
+  hint: 'Move to sculpt the fold · tap to ripple',
   theme: 'dark',
   resetLabel: 'New',
 
@@ -139,7 +166,7 @@ export const phasePiece: PieceDefinition = {
     const canvas = document.createElement('canvas');
     canvas.className = 'stage-canvas';
     canvas.id = 'phase-canvas';
-    canvas.setAttribute('aria-label', 'Phase algorithmic wave interference and moiré artwork');
+    canvas.setAttribute('aria-label', 'Phase monochrome wave interference silk artwork');
     stage.appendChild(canvas);
 
     const ctx = canvas.getContext('2d');
@@ -157,25 +184,36 @@ export const phasePiece: PieceDefinition = {
 
     let isLightMode = document.documentElement.dataset.theme !== 'dark';
     let palette = readPhasePalette();
-    let grainPattern = buildArchivalGrain(ctx, palette.ink, palette.paper, isLightMode ? 11 : 14);
+    let grainPattern = buildArchivalGrain(ctx, palette.crest, palette.paper, isLightMode ? 10 : 13);
 
     let editionCounter = 0;
-    let composition = generatePhaseComposition(randomSeed(), 0, 0);
+    let composition = generatePhaseComposition(randomSeed(), 0);
     let elapsed = 0;
+    let introFade = prefersReducedMotion() ? 1 : 0;
 
-    // Tactile harmonic pointer node (can also be pinned on click/tap)
+    // Tactile harmonic pointer lens + traveling tap ripples
     let targetNodeX = 0.5;
     let targetNodeY = 0.5;
     let nodeX = 0.5;
     let nodeY = 0.5;
     let pointerInside = false;
+    let pointerDown = false;
     let pointerStrength = 0;
     let pinnedNode: { x: number; y: number } | null = null;
+    const pulses: ShockPulse[] = [];
 
-    // Reusable scalar field grid for high-resolution marching-squares Chladni contours
-    const GRID_W = 118;
-    const GRID_H = 92;
-    const scalarField = new Float32Array((GRID_W + 1) * (GRID_H + 1));
+    // Reusable typed grids for zero-GC 60fps caustic compression calculation
+    let gridRows = composition.ribbonCount;
+    const cols = SAMPLES_X + 1;
+    let yGrid = new Float32Array(gridRows * cols);
+    let xCoords = new Float32Array(cols);
+
+    function ensureGridCapacity(rows: number): void {
+      if (rows !== gridRows || yGrid.length < rows * cols) {
+        gridRows = rows;
+        yGrid = new Float32Array(rows * cols);
+      }
+    }
 
     function syncSizes(): void {
       const rect = getBounds();
@@ -187,263 +225,139 @@ export const phasePiece: PieceDefinition = {
       canvas.height = Math.max(1, Math.round(height * dpr));
     }
 
-    function worldColors(): RgbColor[] {
-      const base = palette.worlds[composition.worldIndex % palette.worlds.length].colors;
-      if (isLightMode) return base;
-      // Gently brighten deep ink channels in darkroom mode so fine lines sing cleanly
-      return base.map((c) => {
-        const luma = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
-        return luma < 72 ? mixRgb(c, palette.ink, 0.32) : c;
-      });
-    }
-
-    function liveEmitterPositions(t: number): Array<{ x: number; y: number; freq: number; amp: number; speed: number; phase: number }> {
+    function liveEmitters(t: number) {
       return composition.emitters.map((em, idx) => {
         let ex = em.x + Math.cos(t * em.orbitSpeed + em.phase) * em.orbitR;
         let ey = em.y + Math.sin(t * em.orbitSpeed * 0.85 + em.phase) * em.orbitR;
         if (idx === 0 && (pointerStrength > 0.01 || pinnedNode)) {
           const tx = pointerInside ? nodeX : (pinnedNode?.x ?? ex);
           const ty = pointerInside ? nodeY : (pinnedNode?.y ?? ey);
-          const mix = pointerInside ? clamp(pointerStrength, 0, 1) * 0.82 : 0.78;
+          const mix = pointerInside ? clamp(pointerStrength, 0, 1) * 0.88 : 0.76;
           ex = lerp(ex, tx, mix);
           ey = lerp(ey, ty, mix);
         }
-        return { x: ex, y: ey, freq: em.freq, amp: em.amp, speed: em.speed, phase: em.phase };
+        return {
+          x: ex,
+          y: ey,
+          freq: em.freq,
+          amp: em.amp,
+          speed: em.speed,
+          phase: em.phase,
+          decay: em.decay,
+        };
       });
     }
 
-    function drawChromaticMoire(t: number, cols: RgbColor[]): void {
+    /** Evaluates normalized vertical wave displacement at (u, v) for a given harmonic phase offset */
+    function evalDisplacement(
+      u: number,
+      v: number,
+      t: number,
+      aspect: number,
+      emitters: ReturnType<typeof liveEmitters>,
+      phaseOffset: number,
+    ): number {
+      let disp = 0;
+
+      for (let i = 0; i < emitters.length; i++) {
+        const em = emitters[i];
+        const dx = (u - em.x) * aspect;
+        const dy = v - em.y;
+        const dist = Math.hypot(dx, dy);
+        const env = Math.exp(-dist * em.decay);
+        const wave = Math.sin(dist * em.freq - t * em.speed + em.phase + phaseOffset);
+        disp += wave * em.amp * (0.28 + 0.72 * env);
+
+        // Sculptural lens bulge in lens-swell topology
+        if (composition.topology === 'lens-swell') {
+          const lensEnv = Math.exp(-(dist * dist) / 0.09);
+          disp += (dy / (dist + 0.14)) * 0.048 * lensEnv * Math.cos(t * 0.35 + em.phase + phaseOffset * 0.45);
+        }
+      }
+
+      // Oblique standing plane interference
+      const plane =
+        Math.sin(u * composition.planeKx + v * composition.planeKy + t * 0.36 + phaseOffset) *
+        composition.planeAmp;
+      disp += plane;
+
+      // Sculpted diagonal shear fault in shear-rift topology
+      if (composition.topology === 'shear-rift') {
+        const cA = Math.cos(composition.shearAngle);
+        const sA = Math.sin(composition.shearAngle);
+        const signed = (u - 0.5) * cA + (v - 0.5) * sA - composition.shearOffset;
+        const rift = Math.tanh(signed * 5.8);
+        const ridge = Math.exp(-(signed * signed) * 18);
+        disp += rift * 0.032 + Math.sin(signed * 26 - t * 0.55 + phaseOffset) * 0.022 * ridge;
+      }
+
+      // Vertical architectural compression curtains in drapery-beat topology
+      if (composition.topology === 'drapery-beat') {
+        const curtain =
+          Math.sin(u * Math.PI * 6.5 + Math.sin(v * 5 + t * 0.25) * 1.1 + phaseOffset * 0.7) * 0.022;
+        disp += curtain;
+      }
+
+      // Subtle organic silk undulation via low-frequency noise
+      const driftN = composition.noise.sample(u * 2.1 + t * 0.06, v * 2.1 - t * 0.04);
+      disp += driftN * 0.018;
+
+      // Interactive pointer gravitational fold when hovering/dragging
+      if (pointerStrength > 0.01) {
+        const pdx = (u - nodeX) * aspect;
+        const pdy = v - nodeY;
+        const pDistSq = pdx * pdx + pdy * pdy;
+        const pEnv = Math.exp(-pDistSq / 0.048) * pointerStrength * (pointerDown ? 1.45 : 0.95);
+        disp += Math.sin(Math.sqrt(pDistSq) * 24 - t * 1.8 + phaseOffset) * 0.024 * pEnv;
+      }
+
+      // Traveling damped concentric shockwave pulses from taps/clicks
+      for (let i = 0; i < pulses.length; i++) {
+        const p = pulses[i];
+        const dx = (u - p.x) * aspect;
+        const dy = v - p.y;
+        const d = Math.hypot(dx, dy);
+        const front = p.age * 0.58;
+        const ring = Math.exp(-Math.pow((d - front) / 0.085, 2));
+        const fade = clamp(1 - p.age / p.maxAge, 0, 1);
+        disp += Math.sin((d - front) * 42 + phaseOffset) * 0.036 * ring * fade * p.strength;
+      }
+
+      return disp + (u - 0.5) * composition.tiltAngle * 0.16;
+    }
+
+    /** Strokes a thin phase-offset monochrome moiré echo pass for woven silk interference */
+    function drawMoireEchoPass(
+      t: number,
+      aspect: number,
+      emitters: ReturnType<typeof liveEmitters>,
+      phaseOffset: number,
+      yOffsetPx: number,
+      color: RgbColor,
+      alpha: number,
+      lineWidth: number,
+    ): void {
       if (!ctx) return;
-      const emitters = liveEmitterPositions(t);
-      const lineCount = composition.ribbonCount;
-      const steps = 110;
-      const aspect = frame.innerW / Math.max(1, frame.innerH);
-
-      // Three spectral phase-shifted passes (Cruz-Diez optical beating)
-      const passes = [
-        { color: cols[0], phaseOff: 0, yOff: -1.1, alpha: isLightMode ? 0.68 : 0.78, lw: 1.15 },
-        { color: cols[1], phaseOff: 0.72, yOff: 0, alpha: isLightMode ? 0.62 : 0.74, lw: 1.15 },
-        { color: cols[2], phaseOff: 1.44, yOff: 1.1, alpha: isLightMode ? 0.56 : 0.68, lw: 1.05 },
-      ];
-
+      const rows = composition.ribbonCount;
       ctx.save();
+      ctx.strokeStyle = rgbaOf(color, alpha);
+      ctx.lineWidth = lineWidth;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
+      ctx.beginPath();
 
-      if (!isLightMode) {
-        ctx.globalCompositeOperation = 'screen';
-      }
-
-      for (const pass of passes) {
-        ctx.strokeStyle = rgbaOf(pass.color, pass.alpha);
-        ctx.lineWidth = pass.lw;
-        ctx.beginPath();
-
-        for (let r = 0; r < lineCount; r++) {
-          const baseV = (r + 0.5) / lineCount;
-          for (let s = 0; s <= steps; s++) {
-            const u = s / steps;
-            let disp = 0;
-            for (const em of emitters) {
-              const dx = (u - em.x) * aspect;
-              const dy = baseV - em.y;
-              const dist = Math.hypot(dx, dy);
-              const env = Math.exp(-dist * 1.15);
-              disp += Math.sin(dist * em.freq - t * em.speed + em.phase + pass.phaseOff) * em.amp * (0.45 + 0.55 * env);
-            }
-
-            // Subtle oblique plane wave interference
-            disp += Math.sin((u * 14 + baseV * 9) + t * 0.45 + pass.phaseOff) * 0.008;
-
-            const px = frame.innerX + u * frame.innerW;
-            const py =
-              frame.innerY +
-              (baseV + disp + (u - 0.5) * composition.tiltAngle * 0.25) * frame.innerH +
-              pass.yOff;
-
-            if (s === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    function drawNodalRings(t: number, cols: RgbColor[]): void {
-      if (!ctx) return;
-      const emitters = liveEmitterPositions(t);
-      const maxDim = Math.hypot(frame.innerW, frame.innerH);
-      const spacingPx = clamp(composition.ringSpacing * Math.min(frame.innerW, frame.innerH), 6.5, 13.5);
-      const ringCount = Math.ceil((maxDim * 0.78) / spacingPx);
-
-      ctx.save();
-      if (!isLightMode) {
-        ctx.globalCompositeOperation = 'screen';
-      }
-
-      emitters.forEach((em, idx) => {
-        const cx = frame.innerX + em.x * frame.innerW;
-        const cy = frame.innerY + em.y * frame.innerH;
-        const col = cols[idx % cols.length];
-        const phaseShift = ((t * em.speed * 0.45) % 1 + 1) % 1;
-
-        ctx.strokeStyle = rgbaOf(col, isLightMode ? 0.64 : 0.72);
-        ctx.lineWidth = idx === 0 ? 1.15 : 1.0;
-
-        for (let k = 0; k < ringCount; k++) {
-          const radius = (k + phaseShift) * spacingPx;
-          if (radius < 2) continue;
-
-          // Gentle harmonic eccentricity creates organic optical moiré petals
-          const segs = 96;
-          const modAmp = Math.min(4.5, radius * 0.018);
-          const harmonic = 3 + (idx % 3);
-
-          ctx.beginPath();
-          for (let s = 0; s <= segs; s++) {
-            const ang = (s / segs) * Math.PI * 2;
-            const rMod = radius + Math.sin(ang * harmonic + t * 0.35 + em.phase) * modAmp;
-            const px = cx + Math.cos(ang) * rMod;
-            const py = cy + Math.sin(ang) * rMod;
-            if (s === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.stroke();
-        }
-      });
-
-      // Quiet luminous anchor points at the harmonic emitters
-      ctx.globalCompositeOperation = 'source-over';
-      for (let idx = 0; idx < emitters.length; idx++) {
-        const em = emitters[idx];
-        const cx = frame.innerX + em.x * frame.innerW;
-        const cy = frame.innerY + em.y * frame.innerH;
-        ctx.fillStyle = rgbaOf(cols[idx % cols.length], isLightMode ? 0.85 : 0.95);
-        ctx.beginPath();
-        ctx.arc(cx, cy, idx === 0 ? 3.2 : 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    function drawChladniContours(t: number, cols: RgbColor[]): void {
-      if (!ctx) return;
-      const n = composition.chladniN;
-      const m = composition.chladniM;
-      const mixBase = composition.chladniMix;
-      const drift = Math.sin(t * 0.28) * 0.26;
-      const ptrMix = pointerInside ? pointerStrength * 0.45 : pinnedNode ? 0.35 : 0;
-      const pxNode = pointerInside ? nodeX : (pinnedNode?.x ?? 0.5);
-      const pyNode = pointerInside ? nodeY : (pinnedNode?.y ?? 0.5);
-
-      const stride = GRID_W + 1;
-      for (let gy = 0; gy <= GRID_H; gy++) {
-        const y = gy / GRID_H;
-        const ny = y * 2 - 1;
-        for (let gx = 0; gx <= GRID_W; gx++) {
-          const x = gx / GRID_W;
-          const nx = x * 2 - 1;
-
-          // Classic 2D Chladni standing-wave superposition + smooth harmonic drift
-          const term1 = Math.cos(n * Math.PI * nx * 0.5) * Math.cos(m * Math.PI * ny * 0.5);
-          const term2 = Math.cos(m * Math.PI * nx * 0.5) * Math.cos(n * Math.PI * ny * 0.5);
-          let val = term1 + (mixBase + drift) * term2;
-
-          // Subtle rotating diagonal overtone for architectural asymmetry
-          const diag = Math.sin((nx * 0.72 + ny * 0.68) * Math.PI * 2.2 + t * 0.22);
-          val = val * 0.82 + diag * 0.28;
-
-          // Tactile local harmonic perturbation from pointer/pinned node
-          if (ptrMix > 0.01) {
-            const dx = x - pxNode;
-            const dy = y - pyNode;
-            const d = Math.hypot(dx, dy);
-            val += Math.cos(d * 18 - t * 1.1) * Math.exp(-d * 2.6) * ptrMix * 1.15;
-          }
-
-          scalarField[gy * stride + gx] = val;
+      for (let r = 0; r < rows; r++) {
+        const v = (r + 0.5) / rows;
+        for (let s = 0; s <= SAMPLES_X; s++) {
+          const u = s / SAMPLES_X;
+          const disp = evalDisplacement(u, v, t, aspect, emitters, phaseOffset);
+          const px = xCoords[s];
+          const py = frame.innerY + (v + disp) * frame.innerH + yOffsetPx;
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
         }
       }
-
-      // Extract crisp marching-squares iso-contours across 9 balanced harmonic levels
-      const levels = [-0.95, -0.68, -0.42, -0.18, 0.0, 0.18, 0.42, 0.68, 0.95];
-      const cellW = frame.innerW / GRID_W;
-      const cellH = frame.innerH / GRID_H;
-
-      ctx.save();
-      ctx.lineCap = 'round';
-      if (!isLightMode) {
-        ctx.globalCompositeOperation = 'screen';
-      }
-
-      const interp = (a: number, b: number, level: number): number => {
-        const denom = b - a;
-        if (Math.abs(denom) < 1e-6) return 0.5;
-        return clamp((level - a) / denom, 0, 1);
-      };
-
-      levels.forEach((level, lIdx) => {
-        const isNodal = lIdx === 4;
-        const col = isNodal
-          ? (isLightMode ? palette.ink : cols[3])
-          : cols[lIdx % cols.length];
-        ctx.strokeStyle = rgbaOf(col, isNodal ? 0.88 : isLightMode ? 0.66 : 0.74);
-        ctx.lineWidth = isNodal ? 1.8 : lIdx % 2 === 0 ? 1.25 : 0.95;
-
-        ctx.beginPath();
-        for (let gy = 0; gy < GRID_H; gy++) {
-          const row0 = gy * stride;
-          const row1 = (gy + 1) * stride;
-          const y0 = frame.innerY + gy * cellH;
-          const y1 = y0 + cellH;
-
-          for (let gx = 0; gx < GRID_W; gx++) {
-            const v0 = scalarField[row0 + gx];
-            const v1 = scalarField[row0 + gx + 1];
-            const v2 = scalarField[row1 + gx + 1];
-            const v3 = scalarField[row1 + gx];
-
-            let mask = 0;
-            if (v0 >= level) mask |= 1;
-            if (v1 >= level) mask |= 2;
-            if (v2 >= level) mask |= 4;
-            if (v3 >= level) mask |= 8;
-            if (mask === 0 || mask === 15) continue;
-
-            const x0 = frame.innerX + gx * cellW;
-            const x1 = x0 + cellW;
-
-            // Edge intersection points: top(0), right(1), bottom(2), left(3)
-            const pts: Array<[number, number]> = [];
-            if ((mask & 1) !== ((mask & 2) >> 1)) {
-              pts.push([x0 + interp(v0, v1, level) * cellW, y0]);
-            }
-            if (((mask & 2) >> 1) !== ((mask & 4) >> 2)) {
-              pts.push([x1, y0 + interp(v1, v2, level) * cellH]);
-            }
-            if (((mask & 4) >> 2) !== ((mask & 8) >> 3)) {
-              pts.push([x0 + interp(v3, v2, level) * cellW, y1]);
-            }
-            if (((mask & 8) >> 3) !== (mask & 1)) {
-              pts.push([x0, y0 + interp(v0, v3, level) * cellH]);
-            }
-
-            if (pts.length === 2) {
-              ctx.moveTo(pts[0][0], pts[0][1]);
-              ctx.lineTo(pts[1][0], pts[1][1]);
-            } else if (pts.length === 4) {
-              // Saddle disambiguation
-              ctx.moveTo(pts[0][0], pts[0][1]);
-              ctx.lineTo(pts[1][0], pts[1][1]);
-              ctx.moveTo(pts[2][0], pts[2][1]);
-              ctx.lineTo(pts[3][0], pts[3][1]);
-            }
-          }
-        }
-        ctx.stroke();
-      });
-
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -451,7 +365,7 @@ export const phasePiece: PieceDefinition = {
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Gallery ground
+      // Quiet monochrome gallery ground
       ctx.fillStyle = palette.groundCss;
       ctx.fillRect(0, 0, width, height);
 
@@ -459,36 +373,148 @@ export const phasePiece: PieceDefinition = {
       ctx.fillStyle = rgbaOf(palette.paper, 1);
       ctx.fillRect(frame.x, frame.y, frame.w, frame.h);
 
-      const cols = worldColors();
       const t = prefersReducedMotion() ? 0 : elapsed;
+      const rows = composition.ribbonCount;
+      ensureGridCapacity(rows);
+
+      for (let s = 0; s <= SAMPLES_X; s++) {
+        xCoords[s] = frame.innerX + (s / SAMPLES_X) * frame.innerW;
+      }
+
+      const aspect = frame.innerW / Math.max(1, frame.innerH);
+      const emitters = liveEmitters(t);
+      const baseSpacing = frame.innerH / rows;
+      const stepPx = frame.innerW / SAMPLES_X;
 
       ctx.save();
       ctx.beginPath();
       ctx.rect(frame.innerX, frame.innerY, frame.innerW, frame.innerH);
       ctx.clip();
 
-      // Subtle atmospheric glow behind the optical lines
-      const glow = ctx.createRadialGradient(
+      // Subtle monochrome vignette depth inside the print window
+      const ambient = ctx.createRadialGradient(
         frame.innerX + frame.innerW * 0.5,
         frame.innerY + frame.innerH * 0.48,
         0,
         frame.innerX + frame.innerW * 0.5,
         frame.innerY + frame.innerH * 0.5,
-        Math.max(frame.innerW, frame.innerH) * 0.65,
+        Math.max(frame.innerW, frame.innerH) * 0.68,
       );
-      glow.addColorStop(0, rgbaOf(cols[0], isLightMode ? 0.05 : 0.14));
-      glow.addColorStop(0.6, rgbaOf(cols[1], isLightMode ? 0.03 : 0.06));
-      glow.addColorStop(1, rgbaOf(cols[2], 0));
-      ctx.fillStyle = glow;
+      ambient.addColorStop(0, rgbaOf(palette.primary, isLightMode ? 0.025 : 0.045));
+      ambient.addColorStop(1, rgbaOf(palette.paper, 0));
+      ctx.fillStyle = ambient;
       ctx.fillRect(frame.innerX, frame.innerY, frame.innerW, frame.innerH);
 
-      if (composition.system === 'chromatic-moire') {
-        drawChromaticMoire(t, cols);
-      } else if (composition.system === 'nodal-rings') {
-        drawNodalRings(t, cols);
-      } else {
-        drawChladniContours(t, cols);
+      const masterAlpha = clamp(introFade, 0, 1);
+
+      // Pass 1 & 2: Phase-shifted monochrome micro-moiré weave (creates woven silk interference)
+      drawMoireEchoPass(
+        t,
+        aspect,
+        emitters,
+        composition.echoShiftB,
+        0.95,
+        palette.trough,
+        (isLightMode ? 0.52 : 0.46) * masterAlpha,
+        0.65,
+      );
+      drawMoireEchoPass(
+        t,
+        aspect,
+        emitters,
+        composition.echoShiftA,
+        -0.85,
+        palette.secondary,
+        (isLightMode ? 0.44 : 0.42) * masterAlpha,
+        0.8,
+      );
+
+      // Compute primary sculptural wave surface into yGrid
+      for (let r = 0; r < rows; r++) {
+        const v = (r + 0.5) / rows;
+        const rowOff = r * cols;
+        for (let s = 0; s <= SAMPLES_X; s++) {
+          const u = s / SAMPLES_X;
+          const disp = evalDisplacement(u, v, t, aspect, emitters, 0);
+          yGrid[rowOff + s] = frame.innerY + (v + disp) * frame.innerH;
+        }
       }
+
+      // Pass 3: Caustic-compression shaded primary silk ribbons (9 seamless monochrome tiers)
+      // Where ribbons bunch together or fold steeply, luminance glides smoothly into platinum/carbon crests.
+      const tierColors: RgbColor[] = [];
+      const tierAlphas: number[] = [];
+      const tierWidths: number[] = [];
+      for (let b = 0; b < TONAL_BUCKETS; b++) {
+        const k = b / (TONAL_BUCKETS - 1);
+        const col =
+          k < 0.35
+            ? mixRgb(palette.trough, palette.secondary, k / 0.35)
+            : k < 0.72
+              ? mixRgb(palette.secondary, palette.primary, (k - 0.35) / 0.37)
+              : mixRgb(palette.primary, palette.crest, (k - 0.72) / 0.28);
+        tierColors.push(col);
+        tierAlphas.push((isLightMode ? 0.38 : 0.36) + Math.pow(k, 1.15) * (isLightMode ? 0.6 : 0.62));
+        tierWidths.push(0.68 + Math.pow(k, 1.35) * 0.74);
+      }
+
+      const bucketPaths: Path2D[] = [];
+      for (let b = 0; b < TONAL_BUCKETS; b++) {
+        bucketPaths.push(new Path2D());
+      }
+
+      const invTwoSpacing = 1 / Math.max(0.5, 2 * baseSpacing);
+      const invTwoStep = 1 / Math.max(0.5, 2 * stepPx);
+
+      for (let r = 0; r < rows; r++) {
+        const rPrev = Math.max(0, r - 1);
+        const rNext = Math.min(rows - 1, r + 1);
+        const off = r * cols;
+        const offPrev = rPrev * cols;
+        const offNext = rNext * cols;
+
+        for (let s = 0; s < SAMPLES_X; s++) {
+          const y0 = yGrid[off + s];
+          const y1 = yGrid[off + s + 1];
+
+          // Local vertical spacing ratio (< 1 means silk lines are folding / compressing into a caustic)
+          const dyNeighbors = Math.abs(yGrid[offNext + s] - yGrid[offPrev + s]) * invTwoSpacing;
+          const compression = clamp(1.16 - dyNeighbors, 0, 1);
+
+          // Local ribbon slope adds crisp specular rim sheen along steep ridges
+          const sPrev = Math.max(0, s - 1);
+          const sNext = Math.min(SAMPLES_X, s + 1);
+          const slope = Math.abs(yGrid[off + sNext] - yGrid[off + sPrev]) * invTwoStep;
+          const sheen = clamp(slope * 0.62, 0, 1);
+
+          const intensity = clamp(0.06 + compression * 0.76 + sheen * 0.44, 0, 0.999);
+          const bucket = Math.min(TONAL_BUCKETS - 1, Math.floor(intensity * TONAL_BUCKETS));
+
+          const path = bucketPaths[bucket];
+          path.moveTo(xCoords[s], y0);
+          path.lineTo(xCoords[s + 1], y1);
+        }
+      }
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let b = 0; b < TONAL_BUCKETS; b++) {
+        ctx.strokeStyle = rgbaOf(tierColors[b], tierAlphas[b] * masterAlpha);
+        ctx.lineWidth = tierWidths[b];
+        ctx.stroke(bucketPaths[b]);
+      }
+
+      // Soft luminous caustic bloom along the tightest fold peaks (darkroom silver glow)
+      if (!isLightMode) {
+        ctx.globalCompositeOperation = 'screen';
+        ctx.strokeStyle = rgbaOf(palette.crest, 0.14 * masterAlpha);
+        ctx.lineWidth = 2.2;
+        ctx.stroke(bucketPaths[TONAL_BUCKETS - 2]);
+        ctx.strokeStyle = rgbaOf(palette.crest, 0.28 * masterAlpha);
+        ctx.lineWidth = 2.8;
+        ctx.stroke(bucketPaths[TONAL_BUCKETS - 1]);
+      }
+      ctx.restore();
 
       ctx.restore();
 
@@ -498,8 +524,8 @@ export const phasePiece: PieceDefinition = {
         ctx.fillRect(frame.x, frame.y, frame.w, frame.h);
       }
 
-      // Crisp hairline museum sheet border
-      ctx.strokeStyle = rgbaOf(palette.frame, isLightMode ? 0.92 : 0.85);
+      // Whisper-thin museum sheet border
+      ctx.strokeStyle = rgbaOf(palette.frame, isLightMode ? 0.92 : 0.88);
       ctx.lineWidth = 1;
       ctx.strokeRect(frame.x + 0.5, frame.y + 0.5, frame.w - 1, frame.h - 1);
     }
@@ -514,9 +540,17 @@ export const phasePiece: PieceDefinition = {
       const reduced = prefersReducedMotion();
       if (!reduced) {
         elapsed += dt;
-        nodeX = lerp(nodeX, targetNodeX, Math.min(1, dt * 7));
-        nodeY = lerp(nodeY, targetNodeY, Math.min(1, dt * 7));
-        pointerStrength = lerp(pointerStrength, pointerInside ? 1 : 0, Math.min(1, dt * 4));
+        introFade = Math.min(1, introFade + dt * 2.2);
+        nodeX = lerp(nodeX, targetNodeX, Math.min(1, dt * 8));
+        nodeY = lerp(nodeY, targetNodeY, Math.min(1, dt * 8));
+        pointerStrength = lerp(pointerStrength, pointerInside ? 1 : 0, Math.min(1, dt * 4.5));
+
+        for (let i = pulses.length - 1; i >= 0; i--) {
+          pulses[i].age += dt;
+          if (pulses[i].age >= pulses[i].maxAge) {
+            pulses.splice(i, 1);
+          }
+        }
       }
 
       draw();
@@ -537,13 +571,11 @@ export const phasePiece: PieceDefinition = {
 
     function regenerate(): void {
       editionCounter++;
-      composition = generatePhaseComposition(
-        randomSeed(),
-        editionCounter % WORLD_COUNT,
-        editionCounter % SYSTEMS.length,
-      );
+      composition = generatePhaseComposition(randomSeed(), editionCounter % TOPOLOGIES.length);
       pinnedNode = null;
+      pulses.length = 0;
       elapsed = 0;
+      introFade = prefersReducedMotion() ? 1 : 0.15;
       draw();
       ensureLoop();
     }
@@ -563,7 +595,10 @@ export const phasePiece: PieceDefinition = {
       if (pos.inside) {
         targetNodeX = pos.nx;
         targetNodeY = pos.ny;
-        canvas.setAttribute('data-cursor', 'pointer');
+        if (pointerDown) {
+          pinnedNode = { x: pos.nx, y: pos.ny };
+        }
+        canvas.setAttribute('data-cursor', pointerDown ? 'grabbing' : 'pointer');
       } else {
         canvas.removeAttribute('data-cursor');
       }
@@ -572,6 +607,7 @@ export const phasePiece: PieceDefinition = {
     const onPointerDown = (event: PointerEvent): void => {
       const pos = toNorm(event);
       if (!pos.inside) return;
+      pointerDown = true;
       pinnedNode = { x: pos.nx, y: pos.ny };
       targetNodeX = pos.nx;
       targetNodeY = pos.ny;
@@ -579,16 +615,31 @@ export const phasePiece: PieceDefinition = {
       nodeY = pos.ny;
       pointerInside = true;
       pointerStrength = 1;
-      draw();
+      canvas.setAttribute('data-cursor', 'grabbing');
+
+      if (!prefersReducedMotion()) {
+        pulses.push({ x: pos.nx, y: pos.ny, age: 0, maxAge: 2.2, strength: 1 });
+        if (pulses.length > 5) pulses.shift();
+        ensureLoop();
+      } else {
+        draw();
+      }
+    };
+
+    const onPointerUp = (): void => {
+      pointerDown = false;
+      canvas.setAttribute('data-cursor', pointerInside ? 'pointer' : '');
     };
 
     const onPointerLeave = (): void => {
+      pointerDown = false;
       pointerInside = false;
       canvas.removeAttribute('data-cursor');
     };
 
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointerleave', onPointerLeave);
 
     const resizeObserver = new ResizeObserver(() => {
@@ -608,7 +659,7 @@ export const phasePiece: PieceDefinition = {
       onThemeChange(_theme: PieceTheme) {
         isLightMode = document.documentElement.dataset.theme !== 'dark';
         palette = readPhasePalette();
-        grainPattern = buildArchivalGrain(ctx, palette.ink, palette.paper, isLightMode ? 11 : 14);
+        grainPattern = buildArchivalGrain(ctx, palette.crest, palette.paper, isLightMode ? 10 : 13);
         draw();
       },
       exportImage() {
@@ -625,6 +676,7 @@ export const phasePiece: PieceDefinition = {
         resizeObserver.disconnect();
         canvas.removeEventListener('pointermove', onPointerMove);
         canvas.removeEventListener('pointerdown', onPointerDown);
+        window.removeEventListener('pointerup', onPointerUp);
         canvas.removeEventListener('pointerleave', onPointerLeave);
         canvas.remove();
       },
