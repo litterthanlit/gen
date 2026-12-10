@@ -4,7 +4,7 @@ Algorithmic abstract art and interactive generative studies shaped directly on t
 
 ## Pieces
 
-- **Phase** — Monochrome algorithmic wave interference with caustic fold luminance and woven micro-moiré silk. Move to sculpt the fold, tap to send a ripple, press **New** (`R` or `Space`) for a new topology, or **Save** (`S`) to export PNG.
+- **Phase** — Monochrome 3D sculptable silk-wave material built with Three.js and custom GLSL caustic shaders. Drag to mold raised ridges, right-drag (or Shift+drag) to carve valleys, tap to send physical shockwaves, press **New** (`R` or `Space`) for a fresh cast, or **Save** (`S`) to export PNG.
 - **Cleave** — Fluid light-field slabs packed in a buoyant room. Drag or fling slabs and bank off walls to shift the light world.
 - **Accordion** — Spring-hinged architectural wall of luminous gradient blocks. Drag any seam or face to stretch proportions, or tap to unfurl.
 
