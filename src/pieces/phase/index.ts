@@ -1,13 +1,22 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { PieceDefinition, PieceMountContext, PieceTheme } from '../../gallery/types.ts';
 import { clamp, createPrng, formatSeed, lerp, randInt, randRange, randomSeed } from '../art-utils.ts';
 import {
-  buildOpticalThreadGeometry,
-  createPhaseThreadMaterial,
+  buildOpticalRibbonGeometry,
+  createGalleryFloorMaterial,
+  createPhaseRibbonMaterial,
+  FILMIC_GRAIN_SHADER,
   MAX_MOLD_NODES,
+  type PhaseThreadUniforms,
 } from './shader.ts';
 
 const FORM_NAMES = ['Veil', 'Orb', 'Loop', 'Vessel'] as const;
+const FLOOR_Y = -1.96;
 
 interface MoldNodeState {
   pos: THREE.Vector3;
@@ -66,25 +75,69 @@ export const phasePiece: PieceDefinition = {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.06;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, 1.6, 0.1, 40);
+    const camera = new THREE.PerspectiveCamera(34, 1.6, 0.1, 45);
 
-    const geometry = buildOpticalThreadGeometry(132, 220, 44, 96);
-    const { material, uniforms, syncTheme } = createPhaseThreadMaterial();
+    // Cinema post-processing pipeline: HDR RenderPass -> High-threshold Caustic Bloom -> ACES Output -> Subtle Film Grain
+    const composer = new EffectComposer(renderer);
+    const renderPass = new RenderPass(scene, camera);
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(1440, 900), 0.56, 0.72, 0.74);
+    const outputPass = new OutputPass();
+    const grainPass = new ShaderPass(FILMIC_GRAIN_SHADER);
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+    composer.addPass(grainPass);
+
+    // Variable-width optical silk ribbons (shared geometry for main sculpture + diffused floor reflection)
+    const geometry = buildOpticalRibbonGeometry(168, 180, 44, 80);
+    const mainMat = createPhaseRibbonMaterial(false);
+    const reflectMat = createPhaseRibbonMaterial(true);
 
     const sculptureGroup = new THREE.Group();
-    const threadLines = new THREE.LineSegments(geometry, material);
-    sculptureGroup.add(threadLines);
+    const threadMesh = new THREE.Mesh(geometry, mainMat.material);
+    threadMesh.frustumCulled = false;
+    sculptureGroup.add(threadMesh);
     scene.add(sculptureGroup);
+
+    // Subtle darkroom floor reflection + matte gallery studio floor plane
+    const reflectGroup = new THREE.Group();
+    const reflectMesh = new THREE.Mesh(geometry, reflectMat.material);
+    reflectMesh.frustumCulled = false;
+    reflectGroup.add(reflectMesh);
+    scene.add(reflectGroup);
+
+    const floorGeo = new THREE.PlaneGeometry(16, 16, 1, 1);
+    const floorMat = createGalleryFloorMaterial();
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat.material);
+    floorMesh.rotation.x = -Math.PI * 0.5;
+    floorMesh.position.set(0, FLOOR_Y, 0);
+    scene.add(floorMesh);
+
+    const allUniformSets: PhaseThreadUniforms[] = [mainMat.uniforms, reflectMat.uniforms];
 
     let isLightMode = document.documentElement.dataset.theme !== 'dark';
     const applyTheme = (light: boolean) => {
       isLightMode = light;
-      const { ground } = syncTheme(light);
+      const { ground } = mainMat.syncTheme(light);
+      reflectMat.syncTheme(light);
+      floorMat.syncTheme(light);
       scene.background = ground;
       renderer.setClearColor(ground, 1);
+
+      // ACES Filmic HDR bloom in Darkroom; exact unshifted warm cotton-rag tone in Light mode
+      renderer.toneMapping = light ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = light ? 1.0 : 1.04;
+      bloomPass.enabled = !light;
+      bloomPass.strength = light ? 0 : 0.36;
+      bloomPass.radius = 0.62;
+      bloomPass.threshold = 0.82;
+
+      // Mirror reflection shines softly on darkroom concrete; light mode uses soft ambient floor shadow instead
+      reflectMesh.visible = !light;
+      grainPass.uniforms.uIsLight.value = light ? 1 : 0;
     };
     applyTheme(isLightMode);
 
@@ -93,13 +146,18 @@ export const phasePiece: PieceDefinition = {
     function applyHarmonicSeed(seed: number): void {
       currentSeed = seed;
       const rng = createPrng(seed);
-      uniforms.uHarmA.value = randInt(rng, 2, 5);
-      uniforms.uHarmB.value = randRange(rng, 1.8, 3.8);
-      uniforms.uTwist.value = rng() > 0.5 ? 1.5 : 2.5;
+      const harmA = randInt(rng, 2, 5);
+      const harmB = randRange(rng, 1.8, 3.8);
+      const twist = rng() > 0.5 ? 1.5 : 2.5;
+      for (const u of allUniformSets) {
+        u.uHarmA.value = harmA;
+        u.uHarmB.value = harmB;
+        u.uTwist.value = twist;
+      }
     }
     applyHarmonicSeed(currentSeed);
 
-    // Morph state (0 = Veil, 1 = Orb, 2 = Loop, 3 = Vessel; starts heroically at Orb)
+    // Morph state (0 = Veil, 1 = Orb, 2 = Loop, 3 = Vessel)
     let morph = 1.0;
     let targetMorph = 1.0;
     let morphVel = 0;
@@ -133,7 +191,7 @@ export const phasePiece: PieceDefinition = {
       ensureLoop();
     }
 
-    // Rail pointer scrub + click handling
+    // Rail scrub + click
     let railPointerId: number | null = null;
     let railStartX = 0;
     let railDragged = false;
@@ -191,7 +249,6 @@ export const phasePiece: PieceDefinition = {
     rail.addEventListener('pointerup', onRailPointerUp);
     rail.addEventListener('pointercancel', onRailPointerUp);
 
-    // Keyboard button activation for accessibility
     stopButtons.forEach((btn, idx) => {
       btn.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -202,7 +259,8 @@ export const phasePiece: PieceDefinition = {
       });
     });
 
-    // Camera & viewport layout
+    let centerY = 0;
+
     function syncViewport(): void {
       const rect = stage.getBoundingClientRect();
       const viewW = Math.max(320, rect.width || window.innerWidth);
@@ -211,33 +269,50 @@ export const phasePiece: PieceDefinition = {
 
       renderer.setPixelRatio(dpr);
       renderer.setSize(viewW, viewH, false);
+      composer.setPixelRatio(dpr);
+      composer.setSize(viewW, viewH);
+      bloomPass.setSize(viewW, viewH);
 
       const aspect = viewW / viewH;
       camera.aspect = aspect;
       camera.updateProjectionMatrix();
 
-      // Ensure wide Veil (width ~4.6) and tall Vessel/Orb (~3.1) fit with calm gallery breathing room
       const fovRad = THREE.MathUtils.degToRad(camera.fov);
       const tanHalf = Math.tan(fovRad * 0.5);
       const topInsetFrac = getTopInset() / viewH;
       const bottomRailFrac = 68 / viewH;
       const usableHFrac = Math.max(0.55, 1 - topInsetFrac - bottomRailFrac);
 
-      const distH = 1.95 / (tanHalf * usableHFrac);
-      const distW = 2.65 / (tanHalf * aspect);
+      const distH = 2.02 / (tanHalf * usableHFrac);
+      const distW = 2.68 / (tanHalf * aspect);
       const dist = Math.max(distH, distW);
 
-      camera.position.set(0, 0, dist);
-      camera.lookAt(0, 0, 0);
+      // Slight elevated museum camera angle so the glossy darkroom floor reflection shows gently below
+      camera.position.set(0, 0.34, dist);
+      camera.lookAt(0, -0.14, 0);
 
       const visibleWorldH = 2 * dist * tanHalf;
-      const verticalOffset = (bottomRailFrac - topInsetFrac) * visibleWorldH * 0.34;
-      sculptureGroup.position.set(0, verticalOffset, 0);
+      centerY = (bottomRailFrac - topInsetFrac) * visibleWorldH * 0.22 + 0.08;
+      sculptureGroup.position.set(0, centerY, 0);
+
+      const floorY = centerY + FLOOR_Y;
+      floorMesh.position.set(0, floorY, 0);
+      // Mirror reflection across y = floorY
+      reflectGroup.position.set(0, 2 * floorY - centerY, 0);
+      reflectGroup.scale.set(1, -1, 1);
+
+      const focusZ = Math.hypot(camera.position.z, camera.position.y - centerY) - 0.35;
+      for (const u of allUniformSets) {
+        u.uResolution.value.set(viewW * dpr, viewH * dpr);
+        u.uFocusZ.value = focusZ;
+        u.uFloorY.value = floorY;
+      }
+
       syncRailUi();
     }
 
     // 3D rotation, inertia, mold nodes, pinch & shockwave state
-    let yaw = 0.24;
+    let yaw = 0.26;
     let pitch = 0.14;
     let velYaw = 0;
     let velPitch = 0;
@@ -253,7 +328,6 @@ export const phasePiece: PieceDefinition = {
     }
     let nextMoldIdx = 0;
 
-    // Raycasting helpers onto a dynamic camera-facing plane & interaction sphere
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
     const interactionPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
@@ -269,8 +343,6 @@ export const phasePiece: PieceDefinition = {
     let hoverStrength = 0;
     let pinchStrength = 0;
     let downTime = 0;
-    let downX = 0;
-    let downY = 0;
     let lastClientX = 0;
     let lastClientY = 0;
     let travelPx = 0;
@@ -287,7 +359,6 @@ export const phasePiece: PieceDefinition = {
       );
       raycaster.setFromCamera(ndc, camera);
 
-      // Check proximity to floating sculpture bounds (wider when in Veil form)
       const veilFactor = 1 - clamp(morph, 0, 1);
       worldSphere.center.copy(sculptureGroup.position);
       worldSphere.radius = lerp(1.75, 2.55, veilFactor);
@@ -308,9 +379,11 @@ export const phasePiece: PieceDefinition = {
     }
 
     function triggerPulseAt(localPos: THREE.Vector3, amp = 1.0): void {
-      uniforms.uPulsePos.value.copy(localPos);
-      uniforms.uPulseAge.value = 0;
-      uniforms.uPulseAmp.value = amp;
+      for (const u of allUniformSets) {
+        u.uPulsePos.value.copy(localPos);
+        u.uPulseAge.value = 0;
+        u.uPulseAmp.value = amp;
+      }
     }
 
     function addMoldPull(pos: THREE.Vector3, delta: THREE.Vector3): void {
@@ -333,8 +406,6 @@ export const phasePiece: PieceDefinition = {
       userTookControl = true;
       activePointerId = event.pointerId;
       downTime = performance.now();
-      downX = event.clientX;
-      downY = event.clientY;
       lastClientX = event.clientX;
       lastClientY = event.clientY;
       travelPx = 0;
@@ -345,8 +416,10 @@ export const phasePiece: PieceDefinition = {
 
       prevLocal.copy(proj.local);
       hasPrevLocal = true;
-      uniforms.uHoverPos.value.copy(proj.local);
-      uniforms.uPinchPos.value.copy(proj.local);
+      for (const u of allUniformSets) {
+        u.uHoverPos.value.copy(proj.local);
+        u.uPinchPos.value.copy(proj.local);
+      }
 
       canvas.setPointerCapture(event.pointerId);
       canvas.setAttribute('data-cursor', 'grabbing');
@@ -356,7 +429,9 @@ export const phasePiece: PieceDefinition = {
     const onPointerMove = (event: PointerEvent): void => {
       const proj = projectPointer(event.clientX, event.clientY);
       hoverActive = proj.onSculpture;
-      uniforms.uHoverPos.value.copy(proj.local);
+      for (const u of allUniformSets) {
+        u.uHoverPos.value.copy(proj.local);
+      }
 
       if (activePointerId === event.pointerId) {
         const dx = event.clientX - lastClientX;
@@ -371,7 +446,9 @@ export const phasePiece: PieceDefinition = {
           velYaw = dx * 0.0045;
           velPitch = dy * 0.0038;
         } else if (interactionMode === 'mold') {
-          uniforms.uPinchPos.value.copy(proj.local);
+          for (const u of allUniformSets) {
+            u.uPinchPos.value.copy(proj.local);
+          }
           if (hasPrevLocal) {
             const delta = proj.local.clone().sub(prevLocal);
             if (delta.length() > 0.045) {
@@ -379,7 +456,6 @@ export const phasePiece: PieceDefinition = {
               prevLocal.copy(proj.local);
             }
           }
-          // Subtle tactile rotational give while molding threads
           yaw += dx * 0.0014;
           pitch = clamp(pitch + dy * 0.0011, -1.1, 1.1);
         }
@@ -396,7 +472,6 @@ export const phasePiece: PieceDefinition = {
 
       if (!prefersReducedMotion()) {
         if (interactionMode === 'mold' && (travelPx < 10 || heldMs > 240)) {
-          // Releasing a pinch or tapping sends a luminous caustic shockwave across all threads
           triggerPulseAt(proj.local, heldMs > 240 ? 1.15 : 0.85);
         }
       }
@@ -449,7 +524,6 @@ export const phasePiece: PieceDefinition = {
     canvas.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('keydown', onKeyDown);
 
-    // Animation loop
     let rafId = 0;
     let lastTime = performance.now();
     let elapsed = 0;
@@ -462,7 +536,6 @@ export const phasePiece: PieceDefinition = {
         elapsed += dt;
         introFade = Math.min(1, introFade + dt * 2.4);
 
-        // Spring-damped continuous morph unless actively scrubbing 1:1
         if (!railScrubbing) {
           const diff = targetMorph - morph;
           const force = diff * 26 - morphVel * 8.2;
@@ -475,10 +548,9 @@ export const phasePiece: PieceDefinition = {
           syncRailUi();
         }
 
-        // Calm studio gallery rotation stops permanently once user grabs/interacts
         if (!userTookControl) {
           yaw += dt * 0.14;
-          pitch = 0.16 + Math.sin(elapsed * 0.25) * 0.06;
+          pitch = 0.14 + Math.sin(elapsed * 0.25) * 0.05;
         } else if (interactionMode !== 'orbit') {
           yaw += velYaw;
           pitch = clamp(pitch + velPitch, -1.25, 1.25);
@@ -487,7 +559,6 @@ export const phasePiece: PieceDefinition = {
           velPitch *= drag;
         }
 
-        // Hover & press-and-hold pinch envelope
         hoverStrength = lerp(
           hoverStrength,
           hoverActive && interactionMode === 'none' ? 1.0 : 0.0,
@@ -499,22 +570,24 @@ export const phasePiece: PieceDefinition = {
           performance.now() - downTime > 180;
         pinchStrength = lerp(pinchStrength, isPinching ? 1.0 : 0.0, Math.min(1, dt * 5.2));
 
-        // Gently relax sculpted 3D mold pulls over time so the form stays alive & elastic
         const moldDecay = Math.pow(0.84, dt);
         for (let i = 0; i < MAX_MOLD_NODES; i++) {
           const n = moldNodes[i];
           n.strength *= moldDecay;
           if (n.strength < 0.002) n.strength = 0;
-          uniforms.uMoldPos.value[i].set(n.pos.x, n.pos.y, n.pos.z, n.strength);
-          uniforms.uMoldDir.value[i].set(n.dir.x, n.dir.y, n.dir.z, 0);
+          for (const u of allUniformSets) {
+            u.uMoldPos.value[i].set(n.pos.x, n.pos.y, n.pos.z, n.strength);
+            u.uMoldDir.value[i].set(n.dir.x, n.dir.y, n.dir.z, 0);
+          }
         }
 
-        // Advance traveling shockwave ring
-        if (uniforms.uPulseAmp.value > 0.004) {
-          uniforms.uPulseAge.value += dt;
-          uniforms.uPulseAmp.value *= Math.pow(0.24, dt);
-          if (uniforms.uPulseAmp.value < 0.004) {
-            uniforms.uPulseAmp.value = 0;
+        if (mainMat.uniforms.uPulseAmp.value > 0.004) {
+          const nextAge = mainMat.uniforms.uPulseAge.value + dt;
+          const nextAmp = mainMat.uniforms.uPulseAmp.value * Math.pow(0.24, dt);
+          const clampedAmp = nextAmp < 0.004 ? 0 : nextAmp;
+          for (const u of allUniformSets) {
+            u.uPulseAge.value = nextAge;
+            u.uPulseAmp.value = clampedAmp;
           }
         }
       } else {
@@ -524,14 +597,18 @@ export const phasePiece: PieceDefinition = {
       }
 
       sculptureGroup.rotation.set(pitch, yaw, 0);
+      reflectGroup.rotation.set(pitch, yaw, 0);
 
-      uniforms.uTime.value = reduced ? 0 : elapsed;
-      uniforms.uMorph.value = morph;
-      uniforms.uHoverStrength.value = hoverStrength;
-      uniforms.uPinchStrength.value = pinchStrength;
-      uniforms.uIntro.value = introFade;
+      for (const u of allUniformSets) {
+        u.uTime.value = reduced ? 0 : elapsed;
+        u.uMorph.value = morph;
+        u.uHoverStrength.value = hoverStrength;
+        u.uPinchStrength.value = pinchStrength;
+        u.uIntro.value = introFade;
+      }
+      grainPass.uniforms.uTime.value = reduced ? 0 : elapsed;
 
-      renderer.render(scene, camera);
+      composer.render();
     }
 
     function frameStep(now: number): void {
@@ -558,8 +635,9 @@ export const phasePiece: PieceDefinition = {
       for (const n of moldNodes) {
         n.strength = 0;
       }
-      uniforms.uPulseAmp.value = 0;
-      // Gently step to next form on New while casting fresh harmonic standing waves
+      for (const u of allUniformSets) {
+        u.uPulseAmp.value = 0;
+      }
       const nextForm = (Math.round(targetMorph) + 1) % FORM_NAMES.length;
       morphTo(nextForm, FORM_NAMES[nextForm]);
       introFade = prefersReducedMotion() ? 1 : 0.25;
@@ -578,10 +656,6 @@ export const phasePiece: PieceDefinition = {
     renderFrame(0);
     ensureLoop();
 
-    // Suppress unused downX/downY lint while preserving clean gesture state
-    void downX;
-    void downY;
-
     return {
       reset() {
         regenerate();
@@ -592,7 +666,7 @@ export const phasePiece: PieceDefinition = {
       },
       exportImage() {
         try {
-          renderer.render(scene, camera);
+          composer.render();
           const formSlug = FORM_NAMES[Math.round(clamp(morph, 0, FORM_NAMES.length - 1))].toLowerCase();
           return {
             dataUrl: renderer.domElement.toDataURL('image/png'),
@@ -617,8 +691,12 @@ export const phasePiece: PieceDefinition = {
         canvas.removeEventListener('pointerleave', onPointerLeave);
         canvas.removeEventListener('wheel', onWheel);
         window.removeEventListener('keydown', onKeyDown);
+        composer.dispose();
         geometry.dispose();
-        material.dispose();
+        floorGeo.dispose();
+        mainMat.material.dispose();
+        reflectMat.material.dispose();
+        floorMat.material.dispose();
         renderer.dispose();
         rail.remove();
         canvas.remove();

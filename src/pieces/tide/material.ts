@@ -217,8 +217,6 @@ const FRAGMENT_SHADER = /* glsl */ `
     color = mix(uPaper, color, clamp(uIntro, 0.0, 1.0));
 
     gl_FragColor = vec4(max(color, 0.0), 1.0);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
   }
 `;
 

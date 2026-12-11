@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { PieceDefinition, PieceMountContext, PieceTheme } from '../../gallery/types.ts';
 import { clamp, formatSeed, lerp, randomSeed } from '../art-utils.ts';
 import { createTideMaterial } from './material.ts';
@@ -28,10 +32,18 @@ export const tidePiece: PieceDefinition = {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.06;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(30, 1.6, 0.1, 40);
+
+    const composer = new EffectComposer(renderer);
+    const renderPass = new RenderPass(scene, camera);
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(1440, 900), 0.24, 0.55, 0.76);
+    const outputPass = new OutputPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
 
     // Sculptable liquid-silk water surface
     const sim = new SculptSimulation(152, 104, 4.6, 3.0);
@@ -79,6 +91,10 @@ export const tidePiece: PieceDefinition = {
       const { ground } = syncTheme(light);
       scene.background = ground;
       renderer.setClearColor(ground, 1);
+      renderer.toneMapping = light ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = light ? 1.0 : 1.06;
+      bloomPass.enabled = !light;
+      bloomPass.strength = light ? 0 : 0.24;
     };
     applyTheme(isLightMode);
 
@@ -100,6 +116,9 @@ export const tidePiece: PieceDefinition = {
 
       renderer.setPixelRatio(dpr);
       renderer.setSize(viewW, viewH, false);
+      composer.setPixelRatio(dpr);
+      composer.setSize(viewW, viewH);
+      bloomPass.setSize(viewW, viewH);
 
       const aspect = viewW / viewH;
       camera.aspect = aspect;
@@ -346,7 +365,7 @@ export const tidePiece: PieceDefinition = {
       uniforms.uPointerActive.value = pointerStrength;
       uniforms.uIntro.value = introFade;
 
-      renderer.render(scene, camera);
+      composer.render();
     }
 
     function frameStep(now: number): void {
@@ -402,7 +421,7 @@ export const tidePiece: PieceDefinition = {
       exportImage() {
         try {
           // Render fresh buffer synchronously so WebGL PNG export is always crisp and non-blank
-          renderer.render(scene, camera);
+          composer.render();
           return {
             dataUrl: renderer.domElement.toDataURL('image/png'),
             filename: `gen-tide-${formatSeed(sim.seed)}.png`,
@@ -421,6 +440,7 @@ export const tidePiece: PieceDefinition = {
         window.removeEventListener('pointercancel', onPointerUp);
         canvas.removeEventListener('pointerleave', onPointerLeave);
         canvas.removeEventListener('wheel', onWheel);
+        composer.dispose();
         geometry.dispose();
         material.dispose();
         hitGeo.dispose();

@@ -11,6 +11,10 @@ export interface PhaseThreadUniforms {
   uHarmA: THREE.IUniform<number>;
   uHarmB: THREE.IUniform<number>;
   uTwist: THREE.IUniform<number>;
+  uResolution: THREE.IUniform<THREE.Vector2>;
+  uFocusZ: THREE.IUniform<number>;
+  uReflect: THREE.IUniform<number>;
+  uFloorY: THREE.IUniform<number>;
   uCrest: THREE.IUniform<THREE.Color>;
   uPrimary: THREE.IUniform<THREE.Color>;
   uSecondary: THREE.IUniform<THREE.Color>;
@@ -45,69 +49,103 @@ export function readPhasePaletteColors() {
 }
 
 /**
- * Builds an indexed LineSegments BufferGeometry of:
- *  - Primary latitude silk threads (threadCount x segsU)
- *  - Subtle harmonic cross-weave threads (crossCount x segsV)
- * Every vertex stores aParam = (u, v, layerFlag).
+ * Builds camera-facing screen-space variable-width optical silk ribbon strips:
+ *  - threadCount primary latitude silk ribbons (segsU segments each)
+ *  - crossCount delicate cross-weave meridian ribbons (segsV segments each)
+ * Every vertex stores aParam = (u, v, side [-1|+1], layerFlag [0|1]).
  */
-export function buildOpticalThreadGeometry(
-  threadCount = 132,
-  segsU = 220,
+export function buildOpticalRibbonGeometry(
+  threadCount = 168,
+  segsU = 180,
   crossCount = 44,
-  segsV = 96,
+  segsV = 80,
 ): THREE.BufferGeometry {
-  const primarySegs = threadCount * segsU;
-  const crossSegs = crossCount * segsV;
-  const totalVerts = (primarySegs + crossSegs) * 2;
+  const vertsPerPrimary = (segsU + 1) * 2;
+  const vertsPerCross = (segsV + 1) * 2;
+  const totalVerts = threadCount * vertsPerPrimary + crossCount * vertsPerCross;
+  const totalIndices = (threadCount * segsU + crossCount * segsV) * 6;
 
   const positions = new Float32Array(totalVerts * 3);
-  const params = new Float32Array(totalVerts * 3);
+  const params = new Float32Array(totalVerts * 4);
+  const indices = new Uint32Array(totalIndices);
 
   let vPtr = 0;
+  let iPtr = 0;
 
-  // Primary latitude silk ribbons
+  // Primary latitude optical silk ribbons
   for (let r = 0; r < threadCount; r++) {
     const v = (r + 0.5) / threadCount;
-    for (let s = 0; s < segsU; s++) {
-      const u0 = s / segsU;
-      const u1 = (s + 1) / segsU;
+    const baseVertex = vPtr;
+    for (let s = 0; s <= segsU; s++) {
+      const u = s / segsU;
 
-      params[vPtr * 3] = u0;
-      params[vPtr * 3 + 1] = v;
-      params[vPtr * 3 + 2] = 0.0;
+      params[vPtr * 4] = u;
+      params[vPtr * 4 + 1] = v;
+      params[vPtr * 4 + 2] = -1.0;
+      params[vPtr * 4 + 3] = 0.0;
       vPtr++;
 
-      params[vPtr * 3] = u1;
-      params[vPtr * 3 + 1] = v;
-      params[vPtr * 3 + 2] = 0.0;
+      params[vPtr * 4] = u;
+      params[vPtr * 4 + 1] = v;
+      params[vPtr * 4 + 2] = 1.0;
+      params[vPtr * 4 + 3] = 0.0;
       vPtr++;
+
+      if (s < segsU) {
+        const a = baseVertex + s * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices[iPtr++] = a;
+        indices[iPtr++] = b;
+        indices[iPtr++] = c;
+        indices[iPtr++] = b;
+        indices[iPtr++] = d;
+        indices[iPtr++] = c;
+      }
     }
   }
 
-  // Secondary whisper cross-weave threads
-  for (let c = 0; c < crossCount; c++) {
-    const u = c / crossCount;
-    for (let s = 0; s < segsV; s++) {
-      const v0 = s / segsV;
-      const v1 = (s + 1) / segsV;
+  // Secondary whisper cross-weave silk filaments
+  for (let k = 0; k < crossCount; k++) {
+    const u = k / crossCount;
+    const baseVertex = vPtr;
+    for (let s = 0; s <= segsV; s++) {
+      const v = s / segsV;
 
-      params[vPtr * 3] = u;
-      params[vPtr * 3 + 1] = v0;
-      params[vPtr * 3 + 2] = 1.0;
+      params[vPtr * 4] = u;
+      params[vPtr * 4 + 1] = v;
+      params[vPtr * 4 + 2] = -1.0;
+      params[vPtr * 4 + 3] = 1.0;
       vPtr++;
 
-      params[vPtr * 3] = u;
-      params[vPtr * 3 + 1] = v1;
-      params[vPtr * 3 + 2] = 1.0;
+      params[vPtr * 4] = u;
+      params[vPtr * 4 + 1] = v;
+      params[vPtr * 4 + 2] = 1.0;
+      params[vPtr * 4 + 3] = 1.0;
       vPtr++;
+
+      if (s < segsV) {
+        const a = baseVertex + s * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices[iPtr++] = a;
+        indices[iPtr++] = b;
+        indices[iPtr++] = c;
+        indices[iPtr++] = b;
+        indices[iPtr++] = d;
+        indices[iPtr++] = c;
+      }
     }
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('aParam', new THREE.BufferAttribute(params, 3));
-  // Large static bounding sphere so Three.js never frustum-culls GPU-morphed threads
-  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 6.0);
+  geometry.setAttribute('aParam', new THREE.BufferAttribute(params, 4));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  // Large static bounding sphere so GPU-morphed ribbons are never frustum-culled
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 8.0);
   return geometry;
 }
 
@@ -116,13 +154,17 @@ const VERTEX_SHADER = /* glsl */ `
   #define PI2 6.28318530718
   #define MAX_MOLDS 8
 
-  attribute vec3 aParam;
+  attribute vec4 aParam;
 
   uniform float uTime;
   uniform float uMorph;
   uniform float uHarmA;
   uniform float uHarmB;
   uniform float uTwist;
+  uniform vec2 uResolution;
+  uniform float uFocusZ;
+  uniform float uReflect;
+  uniform float uFloorY;
   uniform vec3 uHoverPos;
   uniform float uHoverStrength;
   uniform vec3 uPinchPos;
@@ -135,8 +177,11 @@ const VERTEX_SHADER = /* glsl */ `
 
   varying float vCaustic;
   varying float vLayer;
+  varying float vAcross;
+  varying float vBlur;
   varying float vDepthFade;
   varying float vEdgeFade;
+  varying float vReflectFade;
 
   // Form 0: Draped Billowing Silk Veil
   vec3 evalVeil(vec2 uv, float t) {
@@ -164,10 +209,10 @@ const VERTEX_SHADER = /* glsl */ `
     float sPhi = sin(phi);
     vec3 dir = vec3(sPhi * cos(theta), cos(phi), sPhi * sin(theta));
 
-    float m1 = sin(theta * uHarmA + phi * 3.5 - t * 0.58) * 0.185;
+    float m1 = sin(theta * uHarmA + phi * 3.5 - t * 0.58) * 0.19;
     float m2 = cos(theta * (uHarmA + 2.0) - phi * 4.5 + t * 0.44) * 0.125;
-    float m3 = sin(phi * 6.5 + theta * 2.0 - t * 0.36) * 0.082;
-    float r = 1.46 + (m1 + m2 + m3) * sPhi;
+    float m3 = sin(phi * 6.5 + theta * 2.0 - t * 0.36) * 0.085;
+    float r = 1.44 + (m1 + m2 + m3) * sPhi;
     return dir * r;
   }
 
@@ -189,7 +234,6 @@ const VERTEX_SHADER = /* glsl */ `
     float py = ry * 1.18 + 0.12 * sin(theta * 2.0 + t * 0.3);
     float pz = (majorR + rx) * sin(theta);
 
-    // Tilt slightly forward so the luminous hollow ring faces the viewer cleanly
     float tilt = 0.62;
     float cTilt = cos(tilt);
     float sTilt = sin(tilt);
@@ -201,12 +245,12 @@ const VERTEX_SHADER = /* glsl */ `
     float theta = uv.x * PI2;
     float yn = (uv.y - 0.5) * 2.0;
 
-    float rBase = 0.28 + 1.16 * pow(abs(yn), 1.38);
+    float rBase = 0.28 + 1.15 * pow(abs(yn), 1.38);
     float spiral =
       0.27 * sin(theta * 3.0 + yn * 8.2 - t * 0.62) +
       0.13 * cos(theta * 5.0 - yn * 5.0 + t * 0.38);
     float r = rBase * (1.0 + spiral);
-    float y = yn * 1.44 + 0.09 * sin(theta * 2.0 + yn * 5.0 - t * 0.45);
+    float y = yn * 1.42 + 0.09 * sin(theta * 2.0 + yn * 5.0 - t * 0.45);
     return vec3(r * cos(theta), y, r * sin(theta));
   }
 
@@ -217,7 +261,6 @@ const VERTEX_SHADER = /* glsl */ `
     return evalVessel(uv, t);
   }
 
-  // Wave-front staggered metamorphosis + live 3D molding, magnetic pinch & shockwaves
   vec3 evalSculpture(vec2 uv, float t, out float localStress) {
     float m = clamp(uMorph, 0.0, 2.9999);
     int i0 = int(floor(m));
@@ -227,18 +270,15 @@ const VERTEX_SHADER = /* glsl */ `
     vec3 p0 = sampleForm(i0, uv, t);
     vec3 p1 = sampleForm(i1, uv, t);
 
-    // Spatial wave-front staggered morph (corners lift & curl first instead of rigid tween)
     float waveDelay = (sin(uv.x * PI) * 0.34 + uv.y * 0.66) * 0.34;
     float localT = smoothstep(0.0, 1.0, clamp(frac * 1.34 - waveDelay, 0.0, 1.0));
     vec3 p = mix(p0, p1, localT);
 
-    // Graceful mid-morph helical curl & caustic flash
     float mid = sin(localT * PI);
     vec3 radial = normalize(p + vec3(0.0001));
     p += radial * (mid * 0.14) + vec3(-p.z, 0.0, p.x) * (mid * 0.16);
     localStress = mid * 0.38;
 
-    // Persistent 3D user-molded pulls / ridges
     for (int i = 0; i < MAX_MOLDS; i++) {
       float strength = uMoldPos[i].w;
       if (abs(strength) > 0.002) {
@@ -250,7 +290,6 @@ const VERTEX_SHADER = /* glsl */ `
       }
     }
 
-    // Hover touchless magnetic deflection
     if (uHoverStrength > 0.005) {
       vec3 hd = p - uHoverPos;
       float hDistSq = dot(hd, hd);
@@ -259,7 +298,6 @@ const VERTEX_SHADER = /* glsl */ `
       localStress += hw * 0.42;
     }
 
-    // Press-and-hold magnetic pinch gravity knot
     if (uPinchStrength > 0.005) {
       vec3 pd = uPinchPos - p;
       float pDistSq = dot(pd, pd);
@@ -268,7 +306,6 @@ const VERTEX_SHADER = /* glsl */ `
       localStress += pw * 1.35;
     }
 
-    // Traveling radial shockwave ring on tap / pinch release
     if (uPulseAmp > 0.005) {
       vec3 rVec = p - uPulsePos;
       float rDist = length(rVec);
@@ -284,48 +321,79 @@ const VERTEX_SHADER = /* glsl */ `
 
   void main() {
     vec2 uv = aParam.xy;
-    vLayer = aParam.z;
+    float side = aParam.z;
+    vLayer = aParam.w;
+    vAcross = side;
 
     float stress = 0.0;
     vec3 pos = evalSculpture(uv, uTime, stress);
 
-    // Compute exact analytic surface normal via finite differences for true grazing caustics
     float eps = 0.0045;
     float dummy = 0.0;
     vec3 pU = evalSculpture(vec2(uv.x + eps, uv.y), uTime, dummy);
     vec3 pV = evalSculpture(vec2(uv.x, min(0.999, uv.y + eps)), uTime, dummy);
     vec3 localNormal = normalize(cross(pU - pos, pV - pos) + vec3(0.00001));
+    vec3 localTangent = vLayer > 0.5 ? (pV - pos) : (pU - pos);
 
     vec4 worldPos = modelMatrix * vec4(pos, 1.0);
     vec3 worldNormal = normalize(mat3(modelMatrix) * localNormal);
     vec3 viewDir = normalize(cameraPosition - worldPos.xyz);
 
-    // Grazing silhouette factor: wherever surface curves tangent to the eye, caustics ignite
+    // Grazing caustic + directional ridge highlight + fold compression
     float ndotv = abs(dot(worldNormal, viewDir));
     float graze = pow(1.0 - ndotv, 1.65);
 
-    // Studio key specular catches interior wave ridges across the face of Orb & Vessel
-    vec3 keyLight = normalize(vec3(-0.45, 0.62, 0.64));
+    vec3 keyLight = normalize(vec3(-0.42, 0.64, 0.64));
     vec3 halfVec = normalize(keyLight + viewDir);
-    float ridgeSpec = pow(abs(dot(worldNormal, halfVec)), 5.0) * 0.55;
+    float ridgeSpec = pow(abs(dot(worldNormal, halfVec)), 5.5) * 0.58;
 
-    // Curvature / fold compression from thread spacing derivatives
     float stretchV = length(pV - pos) / eps;
     float foldCompress = clamp(1.18 - stretchV * 0.24, 0.0, 1.0);
 
-    vCaustic = clamp(0.14 + graze * 0.78 + ridgeSpec + foldCompress * 0.32 + stress * 0.55, 0.0, 1.0);
+    vCaustic = clamp(0.14 + graze * 0.80 + ridgeSpec + foldCompress * 0.30 + stress * 0.55, 0.0, 1.0);
 
-    // Depth cueing: near threads glow crispest, far back-face threads softly recede for translucent depth
     vec4 mvPos = viewMatrix * worldPos;
-    vDepthFade = smoothstep(-7.6, -2.4, mvPos.z);
+    vDepthFade = smoothstep(-8.2, -2.5, mvPos.z);
 
-    // Feather open Veil borders gracefully so outer edges dissolve naturally into the darkroom
+    // Camera depth-of-field bokeh blur: sharp in focal plane, soft mist on distant back threads
+    float distFromFocus = abs((-mvPos.z) - uFocusZ);
+    float dofBlur = clamp((distFromFocus - 0.55) * 0.42, 0.0, 1.0);
+    vBlur = uReflect > 0.5 ? 1.0 : dofBlur;
+
+    // Reflection pass attenuation: smoothly dissolves downward into darkroom floor
+    if (uReflect > 0.5) {
+      float belowFloor = max(0.0, uFloorY - worldPos.y);
+      vReflectFade = exp(-belowFloor * 1.15) * 0.28;
+    } else {
+      vReflectFade = 1.0;
+    }
+
+    // Feather open Veil borders gracefully
     float veilAmount = 1.0 - smoothstep(0.0, 0.65, uMorph);
-    float edgeU = smoothstep(0.0, 0.06, uv.x) * smoothstep(1.0, 0.94, uv.x);
-    float edgeV = smoothstep(0.0, 0.06, uv.y) * smoothstep(1.0, 0.94, uv.y);
+    float edgeU = smoothstep(0.0, 0.055, uv.x) * smoothstep(1.0, 0.945, uv.x);
+    float edgeV = smoothstep(0.0, 0.055, uv.y) * smoothstep(1.0, 0.945, uv.y);
     vEdgeFade = mix(1.0, edgeU * edgeV, veilAmount);
 
-    gl_Position = projectionMatrix * mvPos;
+    // Screen-space variable-width ribbon extrusion
+    vec4 clip0 = projectionMatrix * mvPos;
+    vec4 worldNext = modelMatrix * vec4(pos + localTangent, 1.0);
+    vec4 clip1 = projectionMatrix * (viewMatrix * worldNext);
+
+    vec2 ndc0 = clip0.xy / max(abs(clip0.w), 0.0001);
+    vec2 ndc1 = clip1.xy / max(abs(clip1.w), 0.0001);
+    vec2 screenDelta = (ndc1 - ndc0) * uResolution;
+    float deltaLen = length(screenDelta);
+    vec2 screenDir = deltaLen > 0.0001 ? screenDelta / deltaLen : vec2(1.0, 0.0);
+    vec2 screenPerp = vec2(-screenDir.y, screenDir.x);
+
+    float layerW = vLayer > 0.5 ? 0.72 : 1.0;
+    float baseHalfPx = mix(0.82, 1.85, pow(vCaustic, 1.25)) * layerW;
+    float halfPx = baseHalfPx * (1.0 + vBlur * 1.35) * (uReflect > 0.5 ? 1.85 : 1.0);
+
+    vec2 ndcOffset = (screenPerp * side * halfPx * 2.0) / max(uResolution, vec2(1.0));
+    clip0.xy += ndcOffset * clip0.w;
+
+    gl_Position = clip0;
   }
 `;
 
@@ -341,39 +409,56 @@ const FRAGMENT_SHADER = /* glsl */ `
 
   varying float vCaustic;
   varying float vLayer;
+  varying float vAcross;
+  varying float vBlur;
   varying float vDepthFade;
   varying float vEdgeFade;
+  varying float vReflectFade;
 
   void main() {
     float c = clamp(vCaustic, 0.0, 1.0);
-    float layerScale = vLayer > 0.5 ? 0.32 : 1.0;
+    float layerScale = vLayer > 0.5 ? 0.30 : 1.0;
+
+    // Gaussian cross-ribbon optical fiber profile with true DoF bokeh softening
+    float sharpness = mix(3.6, 1.35, vBlur);
+    float fiber = exp(-vAcross * vAcross * sharpness);
+    float dofEnergy = 1.0 / (1.0 + vBlur * 1.15);
 
     vec3 ink;
     float baseAlpha;
     if (uIsLight < 0.5) {
-      // Darkroom additive photon stacking: crisp brushed silver threads -> blazing bone-white caustics
-      ink = c < 0.55
-        ? mix(uSecondary, uPrimary, c / 0.55)
-        : mix(uPrimary, uCrest, (c - 0.55) / 0.45);
-      baseAlpha = mix(0.24, 0.82, pow(c, 1.18));
+      // Darkroom HDR additive photon stacking: caustic crests exceed 1.0 to drive silky bloom
+      ink = c < 0.52
+        ? mix(uSecondary, uPrimary, c / 0.52)
+        : mix(uPrimary, uCrest, (c - 0.52) / 0.48);
+      float hdrBoost = 1.0 + pow(c, 2.2) * 0.95;
+      ink *= hdrBoost;
+      baseAlpha = mix(0.22, 0.76, pow(c, 1.2));
     } else {
-      // Archival cotton-rag normal blending: graphite silk threads -> dense sumi carbon crests
+      // Archival cotton-rag ink stacking
       ink = c < 0.45
         ? mix(uSecondary, uPrimary, c / 0.45)
         : mix(uPrimary, uCrest, (c - 0.45) / 0.55);
-      baseAlpha = mix(0.22, 0.88, pow(c, 1.12));
+      baseAlpha = mix(0.20, 0.86, pow(c, 1.15));
     }
 
-    float alpha = baseAlpha * layerScale * (0.48 + 0.52 * vDepthFade) * vEdgeFade * clamp(uIntro, 0.0, 1.0);
-    if (alpha < 0.004) discard;
+    float alpha =
+      fiber *
+      dofEnergy *
+      baseAlpha *
+      layerScale *
+      (0.45 + 0.55 * vDepthFade) *
+      vEdgeFade *
+      vReflectFade *
+      clamp(uIntro, 0.0, 1.0);
+
+    if (alpha < 0.003) discard;
 
     gl_FragColor = vec4(ink, clamp(alpha, 0.0, 1.0));
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
   }
 `;
 
-export function createPhaseThreadMaterial(): {
+export function createPhaseRibbonMaterial(isReflection = false): {
   material: THREE.ShaderMaterial;
   uniforms: PhaseThreadUniforms;
   syncTheme: (isLight: boolean) => { groundCss: string; ground: THREE.Color };
@@ -395,6 +480,10 @@ export function createPhaseThreadMaterial(): {
     uHarmA: { value: 3.0 },
     uHarmB: { value: 2.0 },
     uTwist: { value: 1.5 },
+    uResolution: { value: new THREE.Vector2(1440, 900) },
+    uFocusZ: { value: 6.2 },
+    uReflect: { value: isReflection ? 1.0 : 0.0 },
+    uFloorY: { value: -1.96 },
     uCrest: { value: initial.crest },
     uPrimary: { value: initial.primary },
     uSecondary: { value: initial.secondary },
@@ -417,6 +506,7 @@ export function createPhaseThreadMaterial(): {
     uniforms,
     transparent: true,
     depthWrite: false,
+    side: THREE.DoubleSide,
     blending: isLightInit ? THREE.NormalBlending : THREE.AdditiveBlending,
   });
 
@@ -434,3 +524,115 @@ export function createPhaseThreadMaterial(): {
 
   return { material, uniforms, syncTheme };
 }
+
+/**
+ * Whisper-subtle darkroom exhibition floor plane / lightroom ambient shadow plane
+ * that grounds the floating optical sculpture in real physical space.
+ */
+export function createGalleryFloorMaterial(): {
+  material: THREE.ShaderMaterial;
+  syncTheme: (isLight: boolean) => void;
+} {
+  const initial = readPhasePaletteColors();
+  const isLightInit = document.documentElement.dataset.theme !== 'dark';
+
+  const uniforms = {
+    uIsLight: { value: isLightInit ? 1 : 0 },
+    uGround: { value: initial.ground },
+    uAccent: { value: initial.secondary },
+    uInk: { value: initial.trough },
+  };
+
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform float uIsLight;
+      uniform vec3 uGround;
+      uniform vec3 uAccent;
+      uniform vec3 uInk;
+      varying vec2 vUv;
+
+      float hash12(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r2 = dot(p, p);
+        float pool = exp(-r2 * 2.6);
+        float grain = (hash12(gl_FragCoord.xy) - 0.5) * 0.015;
+
+        if (uIsLight < 0.5) {
+          // Subtle matte-polished darkroom concrete spotlight pool
+          vec3 col = mix(uGround, uAccent, pool * 0.085) + grain * pool;
+          float alpha = smoothstep(1.0, 0.15, sqrt(r2)) * 0.85;
+          gl_FragColor = vec4(max(col, 0.0), alpha);
+        } else {
+          // Whisper-soft diffused floor shadow under the floating carbon sculpture
+          float shadow = exp(-r2 * 3.8) * 0.11;
+          gl_FragColor = vec4(uInk, shadow);
+        }
+      }
+    `,
+  });
+
+  const syncTheme = (isLight: boolean) => {
+    const c = readPhasePaletteColors();
+    uniforms.uIsLight.value = isLight ? 1 : 0;
+    uniforms.uGround.value.copy(c.ground);
+    uniforms.uAccent.value.copy(c.secondary);
+    uniforms.uInk.value.copy(c.trough);
+  };
+
+  return { material, syncTheme };
+}
+
+/** Subtle post-processing darkroom film grain & architectural vignette shader */
+export const FILMIC_GRAIN_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uIsLight: { value: 0 },
+    uTime: { value: 0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    precision highp float;
+    uniform sampler2D tDiffuse;
+    uniform float uIsLight;
+    uniform float uTime;
+    varying vec2 vUv;
+
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec2 centered = vUv - 0.5;
+      float vig = 1.0 - dot(centered, centered) * (uIsLight < 0.5 ? 0.34 : 0.12);
+      float grain = (hash12(gl_FragCoord.xy + fract(uTime * 0.13) * 100.0) - 0.5) * (uIsLight < 0.5 ? 0.018 : 0.014);
+      vec3 col = tex.rgb * clamp(vig, 0.72, 1.0) + grain;
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
+    }
+  `,
+};
