@@ -306,89 +306,114 @@ body {
   border: 0;
 }
 
-/* Whisper-quiet bottom morph scrub rail for Phase */
-.morph-rail {
+/* Minimal continuous bottom morph slider for Phase */
+.morph-slider {
   position: absolute;
   left: 50%;
-  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  bottom: max(22px, env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 10;
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 4px;
-  border-radius: var(--radius-control);
-  background: var(--control-bg);
-  box-shadow: inset 0 0 0 var(--hairline) var(--line);
-  touch-action: none;
+  gap: var(--space-2);
+  width: min(280px, calc(100vw - 48px));
+  pointer-events: auto;
   user-select: none;
   -webkit-user-select: none;
-  cursor: ew-resize;
 }
 
-.morph-rail-track {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 2px;
-  height: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--line);
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.morph-rail-thumb {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 24px;
-  height: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--fg);
-  transform: translateX(0);
-  will-change: transform;
-}
-
-.morph-stop {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: var(--control-sm);
-  min-width: 58px;
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--fg-muted);
+.morph-label {
+  margin: 0;
   font-family: var(--font-sans);
   font-size: var(--type-small-size);
   line-height: 1;
-  letter-spacing: var(--type-small-tracking);
+  letter-spacing: 0.04em;
   font-weight: var(--weight-title);
-  cursor: pointer;
-  transition:
-    opacity var(--dur-responsive) var(--ease-out),
-    transform var(--dur-responsive) var(--ease-out);
+  color: var(--fg-muted);
+  pointer-events: none;
+  transition: color var(--dur-responsive) var(--ease-out);
 }
 
-.morph-stop:hover {
+.morph-slider:hover .morph-label,
+.morph-slider[data-active="true"] .morph-label {
   color: var(--fg);
 }
 
-.morph-stop[aria-pressed="true"] {
-  color: var(--fg);
+.morph-track-hit {
+  position: relative;
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  touch-action: none;
+  cursor: ew-resize;
+  outline: none;
 }
 
-.morph-stop:focus-visible {
-  outline: calc(var(--hairline) * 2) solid var(--focus);
-  outline-offset: calc(var(--hairline) * 2);
+.morph-track-hit:focus-visible .morph-thumb {
+  box-shadow:
+    0 0 0 calc(var(--hairline) * 2) var(--canvas),
+    0 0 0 calc(var(--hairline) * 4) var(--focus);
 }
 
-@media (max-width: 30rem) {
-  .morph-stop {
-    min-width: 52px;
-    padding: 0 var(--space-2);
+.morph-track {
+  position: relative;
+  width: 100%;
+  height: var(--hairline);
+  background: var(--line-strong);
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+}
+
+.morph-track-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 0%;
+  background: var(--fg);
+  opacity: 0.55;
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+}
+
+.morph-tick {
+  position: absolute;
+  top: 50%;
+  width: var(--hairline);
+  height: 6px;
+  transform: translate(-50%, -50%);
+  background: var(--line-strong);
+  pointer-events: none;
+}
+
+.morph-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--fg);
+  transform: translate(-50%, -50%) scale(1);
+  pointer-events: none;
+  transition: transform var(--dur-responsive) var(--ease-out);
+  will-change: left, transform;
+}
+
+.morph-track-hit:hover .morph-thumb,
+.morph-slider[data-active="true"] .morph-thumb {
+  transform: translate(-50%, -50%) scale(1.25);
+}
+
+@media (pointer: coarse) {
+  .morph-track-hit {
+    height: 44px;
+  }
+
+  .morph-thumb {
+    width: 14px;
+    height: 14px;
   }
 }

@@ -16,7 +16,23 @@ import {
 } from './shader.ts';
 
 const FORM_NAMES = ['Veil', 'Orb', 'Loop', 'Vessel'] as const;
+const PRESET_STOPS = [0, 0.45, 1, 1.48, 2, 2.46, 3] as const;
 const FLOOR_Y = -1.96;
+
+function describeMorphState(val: number): { label: string; slug: string } {
+  const clamped = clamp(val, 0, FORM_NAMES.length - 1);
+  const nearest = Math.round(clamped);
+  if (Math.abs(clamped - nearest) <= 0.12) {
+    const name = FORM_NAMES[nearest];
+    return { label: name, slug: name.toLowerCase() };
+  }
+  const i0 = Math.floor(clamped);
+  const i1 = Math.min(FORM_NAMES.length - 1, i0 + 1);
+  return {
+    label: `${FORM_NAMES[i0]} · ${FORM_NAMES[i1]}`,
+    slug: `${FORM_NAMES[i0].toLowerCase()}-${FORM_NAMES[i1].toLowerCase()}`,
+  };
+}
 
 interface MoldNodeState {
   pos: THREE.Vector3;
@@ -40,32 +56,47 @@ export const phasePiece: PieceDefinition = {
     canvas.setAttribute('aria-label', 'Phase translucent 3D monochrome optical-thread sculpture');
     stage.appendChild(canvas);
 
-    // Whisper-quiet scrubbable bottom morph rail
-    const rail = document.createElement('div');
-    rail.className = 'morph-rail';
-    rail.id = 'phase-morph-rail';
-    rail.setAttribute('role', 'group');
-    rail.setAttribute('aria-label', 'Sculpture form morph');
+    // Minimal continuous bottom morph slider with active state name on top
+    const slider = document.createElement('div');
+    slider.className = 'morph-slider';
+    slider.id = 'phase-morph-rail';
+
+    const stateLabel = document.createElement('p');
+    stateLabel.className = 'morph-label';
+    stateLabel.id = 'phase-morph-label';
+    stateLabel.textContent = FORM_NAMES[0];
+
+    const sliderHit = document.createElement('div');
+    sliderHit.className = 'morph-track-hit';
+    sliderHit.id = 'phase-morph-slider';
+    sliderHit.setAttribute('role', 'slider');
+    sliderHit.setAttribute('tabindex', '0');
+    sliderHit.setAttribute('aria-label', 'Sculpture form');
+    sliderHit.setAttribute('aria-valuemin', '0');
+    sliderHit.setAttribute('aria-valuemax', String(FORM_NAMES.length - 1));
+    sliderHit.setAttribute('aria-valuenow', '0');
+    sliderHit.setAttribute('aria-valuetext', FORM_NAMES[0]);
 
     const track = document.createElement('div');
-    track.className = 'morph-rail-track';
-    const thumb = document.createElement('div');
-    thumb.className = 'morph-rail-thumb';
-    track.appendChild(thumb);
+    track.className = 'morph-track';
 
-    const stopButtons: HTMLButtonElement[] = [];
-    FORM_NAMES.forEach((label, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'morph-stop';
-      btn.id = `phase-form-${label.toLowerCase()}`;
-      btn.textContent = label;
-      btn.setAttribute('aria-pressed', idx === 0 ? 'true' : 'false');
-      stopButtons.push(btn);
-      rail.appendChild(btn);
-    });
-    rail.appendChild(track);
-    stage.appendChild(rail);
+    const trackFill = document.createElement('div');
+    trackFill.className = 'morph-track-fill';
+    track.appendChild(trackFill);
+
+    for (let i = 0; i < FORM_NAMES.length; i++) {
+      const tick = document.createElement('span');
+      tick.className = 'morph-tick';
+      tick.style.left = `${(i / (FORM_NAMES.length - 1)) * 100}%`;
+      track.appendChild(tick);
+    }
+
+    const thumb = document.createElement('div');
+    thumb.className = 'morph-thumb';
+
+    sliderHit.append(track, thumb);
+    slider.append(stateLabel, sliderHit);
+    stage.appendChild(slider);
 
     const renderer = new THREE.WebGLRenderer({
       canvas,
@@ -158,26 +189,28 @@ export const phasePiece: PieceDefinition = {
     }
     applyHarmonicSeed(currentSeed);
 
-    // Morph state (0 = Veil, 1 = Orb, 2 = Loop, 3 = Vessel; opens on Veil)
+    // Morph state (0 = Veil, 1 = Orb, 2 = Loop, 3 = Vessel; continuous in-between creases)
     let morph = 0.0;
     let targetMorph = 0.0;
     let morphVel = 0;
     let railScrubbing = false;
+    let sliderMotion = 0;
     let interactGlow = 0;
+    let lastLabel = FORM_NAMES[0] as string;
 
     function syncRailUi(): void {
-      const nearest = Math.round(clamp(morph, 0, FORM_NAMES.length - 1));
-      for (let i = 0; i < stopButtons.length; i++) {
-        stopButtons[i].setAttribute('aria-pressed', i === nearest ? 'true' : 'false');
+      const frac = clamp(morph / (FORM_NAMES.length - 1), 0, 1);
+      const pct = `${(frac * 100).toFixed(3)}%`;
+      thumb.style.left = pct;
+      trackFill.style.width = pct;
+
+      const { label } = describeMorphState(morph);
+      if (label !== lastLabel) {
+        lastLabel = label;
+        stateLabel.textContent = label;
       }
-      const trackW = track.getBoundingClientRect().width;
-      if (trackW > 0) {
-        const thumbW = Math.max(24, Math.round(trackW / FORM_NAMES.length) - 8);
-        thumb.style.width = `${thumbW}px`;
-        const maxX = Math.max(0, trackW - thumbW);
-        const frac = clamp(morph / (FORM_NAMES.length - 1), 0, 1);
-        thumb.style.transform = `translateX(${(frac * maxX).toFixed(2)}px)`;
-      }
+      sliderHit.setAttribute('aria-valuenow', morph.toFixed(2));
+      sliderHit.setAttribute('aria-valuetext', label);
     }
 
     function morphTo(nextVal: number, announceLabel?: string): void {
@@ -193,73 +226,76 @@ export const phasePiece: PieceDefinition = {
       ensureLoop();
     }
 
-    // Rail scrub + click
+    // Continuous 1:1 slider scrub (zero forced snapping so every in-between crease is playable)
     let railPointerId: number | null = null;
-    let railStartX = 0;
-    let railDragged = false;
 
     function scrubFromClientX(clientX: number): void {
-      const rect = rail.getBoundingClientRect();
-      const pad = 16;
-      const frac = clamp((clientX - (rect.left + pad)) / Math.max(1, rect.width - pad * 2), 0, 1);
-      targetMorph = frac * (FORM_NAMES.length - 1);
-      morph = targetMorph;
+      const rect = sliderHit.getBoundingClientRect();
+      const frac = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+      const nextVal = frac * (FORM_NAMES.length - 1);
+      const delta = Math.abs(nextVal - morph);
+      sliderMotion = clamp(sliderMotion + delta * 4.5, 0, 1);
+      targetMorph = nextVal;
+      morph = nextVal;
       morphVel = 0;
       syncRailUi();
       ensureLoop();
     }
 
     const onRailPointerDown = (event: PointerEvent): void => {
+      event.preventDefault();
+      event.stopPropagation();
       railPointerId = event.pointerId;
-      railStartX = event.clientX;
-      railDragged = false;
       railScrubbing = true;
       userTookControl = true;
-      rail.setPointerCapture(event.pointerId);
+      slider.dataset.active = 'true';
+      sliderHit.setPointerCapture(event.pointerId);
+      scrubFromClientX(event.clientX);
     };
 
     const onRailPointerMove = (event: PointerEvent): void => {
       if (railPointerId !== event.pointerId) return;
-      if (Math.abs(event.clientX - railStartX) > 5) {
-        railDragged = true;
-      }
-      if (railDragged) {
-        scrubFromClientX(event.clientX);
-      }
+      scrubFromClientX(event.clientX);
     };
 
     const onRailPointerUp = (event: PointerEvent): void => {
       if (railPointerId !== event.pointerId) return;
-      if (!railDragged) {
-        const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.morph-stop');
-        const idx = btn ? stopButtons.indexOf(btn) : -1;
-        if (idx >= 0) {
-          morphTo(idx, FORM_NAMES[idx]);
-        } else {
-          scrubFromClientX(event.clientX);
-        }
-      }
-      if (rail.hasPointerCapture(event.pointerId)) {
-        rail.releasePointerCapture(event.pointerId);
+      if (sliderHit.hasPointerCapture(event.pointerId)) {
+        sliderHit.releasePointerCapture(event.pointerId);
       }
       railPointerId = null;
       railScrubbing = false;
+      delete slider.dataset.active;
     };
 
-    rail.addEventListener('pointerdown', onRailPointerDown);
-    rail.addEventListener('pointermove', onRailPointerMove);
-    rail.addEventListener('pointerup', onRailPointerUp);
-    rail.addEventListener('pointercancel', onRailPointerUp);
+    const onSliderKeyDown = (event: KeyboardEvent): void => {
+      const step = event.shiftKey ? 0.01 : 0.05;
+      let next: number | null = null;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+        next = targetMorph + step;
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+        next = targetMorph - step;
+      } else if (event.key === 'PageUp') {
+        next = targetMorph + 0.5;
+      } else if (event.key === 'PageDown') {
+        next = targetMorph - 0.5;
+      } else if (event.key === 'Home') {
+        next = 0;
+      } else if (event.key === 'End') {
+        next = FORM_NAMES.length - 1;
+      }
+      if (next !== null) {
+        event.preventDefault();
+        userTookControl = true;
+        morphTo(next);
+      }
+    };
 
-    stopButtons.forEach((btn, idx) => {
-      btn.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          userTookControl = true;
-          morphTo(idx, FORM_NAMES[idx]);
-        }
-      });
-    });
+    sliderHit.addEventListener('pointerdown', onRailPointerDown);
+    sliderHit.addEventListener('pointermove', onRailPointerMove);
+    sliderHit.addEventListener('pointerup', onRailPointerUp);
+    sliderHit.addEventListener('pointercancel', onRailPointerUp);
+    sliderHit.addEventListener('keydown', onSliderKeyDown);
 
     let centerY = 0;
 
@@ -600,22 +636,26 @@ export const phasePiece: PieceDefinition = {
 
       let targetGlow = 0;
       if (!reduced) {
+        sliderMotion = Math.max(0, sliderMotion * Math.pow(0.002, dt) - dt * 0.65);
         if (interactionMode === 'mold') {
           targetGlow = Math.max(targetGlow, 0.85 + pinchStrength * 0.15);
         } else if (interactionMode === 'orbit') {
           targetGlow = Math.max(targetGlow, 0.42);
         }
-        if (railScrubbing || Math.abs(morphVel) > 0.08) {
-          targetGlow = Math.max(targetGlow, clamp(Math.abs(morphVel) * 0.55 + (railScrubbing ? 0.52 : 0), 0, 0.78));
+        if (sliderMotion > 0.02 || Math.abs(morphVel) > 0.08) {
+          targetGlow = Math.max(
+            targetGlow,
+            clamp(Math.abs(morphVel) * 0.5 + sliderMotion * 0.52, 0, 0.72),
+          );
         }
         if (mainMat.uniforms.uPulseAmp.value > 0.02) {
           targetGlow = Math.max(targetGlow, clamp(mainMat.uniforms.uPulseAmp.value * 0.9, 0, 1.0));
         }
 
-        // Fast luminous attack under a hand, calm photographic cool-down back to razor-sharp rest
-        const rate = targetGlow > interactGlow ? 8.5 : 2.6;
+        // Fast luminous attack under a hand, crisp photographic cool-down back to razor-sharp rest
+        const rate = targetGlow > interactGlow ? 9.0 : 4.2;
         interactGlow = lerp(interactGlow, targetGlow, Math.min(1, dt * rate));
-        if (interactGlow < 0.003 && targetGlow === 0) {
+        if (interactGlow < 0.004 && targetGlow === 0) {
           interactGlow = 0;
         }
       } else {
@@ -674,8 +714,10 @@ export const phasePiece: PieceDefinition = {
       for (const u of allUniformSets) {
         u.uPulseAmp.value = 0;
       }
-      const nextForm = (Math.round(targetMorph) + 1) % FORM_NAMES.length;
-      morphTo(nextForm, FORM_NAMES[nextForm]);
+      const nextStop =
+        PRESET_STOPS.find((stop) => stop > targetMorph + 0.08) ?? PRESET_STOPS[0];
+      const { label } = describeMorphState(nextStop);
+      morphTo(nextStop, label);
       introFade = prefersReducedMotion() ? 1 : 0.25;
       renderFrame(0);
       ensureLoop();
@@ -703,10 +745,10 @@ export const phasePiece: PieceDefinition = {
       exportImage() {
         try {
           composer.render();
-          const formSlug = FORM_NAMES[Math.round(clamp(morph, 0, FORM_NAMES.length - 1))].toLowerCase();
+          const { slug } = describeMorphState(morph);
           return {
             dataUrl: renderer.domElement.toDataURL('image/png'),
-            filename: `gen-phase-${formSlug}-${formatSeed(currentSeed)}.png`,
+            filename: `gen-phase-${slug}-${formatSeed(currentSeed)}.png`,
           };
         } catch {
           return null;
@@ -715,10 +757,11 @@ export const phasePiece: PieceDefinition = {
       destroy() {
         window.cancelAnimationFrame(rafId);
         resizeObserver.disconnect();
-        rail.removeEventListener('pointerdown', onRailPointerDown);
-        rail.removeEventListener('pointermove', onRailPointerMove);
-        rail.removeEventListener('pointerup', onRailPointerUp);
-        rail.removeEventListener('pointercancel', onRailPointerUp);
+        sliderHit.removeEventListener('pointerdown', onRailPointerDown);
+        sliderHit.removeEventListener('pointermove', onRailPointerMove);
+        sliderHit.removeEventListener('pointerup', onRailPointerUp);
+        sliderHit.removeEventListener('pointercancel', onRailPointerUp);
+        sliderHit.removeEventListener('keydown', onSliderKeyDown);
         canvas.removeEventListener('contextmenu', onContextMenu);
         canvas.removeEventListener('pointerdown', onPointerDown);
         canvas.removeEventListener('pointermove', onPointerMove);
@@ -734,7 +777,7 @@ export const phasePiece: PieceDefinition = {
         reflectMat.material.dispose();
         floorMat.material.dispose();
         renderer.dispose();
-        rail.remove();
+        slider.remove();
         canvas.remove();
       },
     };
