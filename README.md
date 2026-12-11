@@ -1,11 +1,13 @@
 # gen
 
-Interactive generative block studies driven directly on the canvas by touch, gesture, and physics.
+Algorithmic abstract art and interactive generative studies shaped directly on the canvas.
 
 ## Pieces
 
-- **Cleave** — Multi-scale blocks packed on warm stone paper. Tap any block to split it where you touched, press and hold to fuse neighbors into a larger slab, or drag to carry and pack blocks by area-weighted mass.
-- **Accordion** — Spring-hinged architectural wall in a darkroom frame. Drag any seam, intersection, or block face to stretch and shove proportions with harmonic bounce, or tap any block to unfurl it.
+- **Phase** — Translucent 3D monochrome optical-thread sculpture in Three.js that morphs continuously across **Veil**, **Orb**, **Loop**, and **Vessel**. Drag threads to mold ridges, press and hold to pinch a caustic knot, release or tap for shockwaves, right-drag (or drag open space) to orbit 360°, scrub the bottom rail or scroll to morph into hybrid forms, press **New** (`R` / `Space`) for a fresh harmonic cast, or **Save** (`S`) for PNG.
+- **Tide** — Sculptable 3D monochrome liquid-silk water canvas in Three.js with anisotropic studio lighting and damped 2D wave ripples. Drag to mold, right-drag (or `Shift` + drag) to carve, tap to ripple.
+- **Cleave** — Fluid light-field slabs packed in a buoyant room. Drag or fling slabs and bank off walls to shift the light world.
+- **Accordion** — Spring-hinged architectural wall of luminous gradient blocks. Drag any seam or face to stretch proportions, or tap to unfurl.
 
 ## Development
 

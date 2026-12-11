@@ -259,25 +259,38 @@ body {
   }
 }
 
-/* Keep 320px/390px narrow viewports crisp: switcher left, Reset right, hint underneath */
-@media (max-width: 38rem) {
+/* Keep 320px/390px narrow viewports crisp: full-width switcher row 1, hint + actions row 2 */
+@media (max-width: 44rem) {
+  .strip {
+    row-gap: var(--space-2);
+  }
+
   .strip-identity {
     display: contents;
   }
 
   .strip-switcher {
-    grid-column: 1;
+    grid-column: 1 / -1;
     grid-row: 1;
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+
+  .strip-tab {
+    padding: 0 7px;
+    font-size: var(--type-small-size);
+  }
+
+  .strip-hint {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
   }
 
   .strip-actions {
     grid-column: 2;
-    grid-row: 1;
-  }
-
-  .strip-hint {
-    grid-column: 1 / -1;
     grid-row: 2;
+    justify-self: end;
   }
 }
 
@@ -291,4 +304,116 @@ body {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* Minimal continuous bottom morph slider for Phase */
+.morph-slider {
+  position: absolute;
+  left: 50%;
+  bottom: max(22px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: min(280px, calc(100vw - 48px));
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.morph-label {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--type-small-size);
+  line-height: 1;
+  letter-spacing: 0.04em;
+  font-weight: var(--weight-title);
+  color: var(--fg-muted);
+  pointer-events: none;
+  transition: color var(--dur-responsive) var(--ease-out);
+}
+
+.morph-slider:hover .morph-label,
+.morph-slider[data-active="true"] .morph-label {
+  color: var(--fg);
+}
+
+.morph-track-hit {
+  position: relative;
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  touch-action: none;
+  cursor: ew-resize;
+  outline: none;
+}
+
+.morph-track-hit:focus-visible .morph-thumb {
+  box-shadow:
+    0 0 0 calc(var(--hairline) * 2) var(--canvas),
+    0 0 0 calc(var(--hairline) * 4) var(--focus);
+}
+
+.morph-track {
+  position: relative;
+  width: 100%;
+  height: var(--hairline);
+  background: var(--line-strong);
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+}
+
+.morph-track-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 0%;
+  background: var(--fg);
+  opacity: 0.55;
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+}
+
+.morph-tick {
+  position: absolute;
+  top: 50%;
+  width: var(--hairline);
+  height: 6px;
+  transform: translate(-50%, -50%);
+  background: var(--line-strong);
+  pointer-events: none;
+}
+
+.morph-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--fg);
+  transform: translate(-50%, -50%) scale(1);
+  pointer-events: none;
+  transition: transform var(--dur-responsive) var(--ease-out);
+  will-change: left, transform;
+}
+
+.morph-track-hit:hover .morph-thumb,
+.morph-slider[data-active="true"] .morph-thumb {
+  transform: translate(-50%, -50%) scale(1.25);
+}
+
+@media (pointer: coarse) {
+  .morph-track-hit {
+    height: 44px;
+  }
+
+  .morph-thumb {
+    width: 14px;
+    height: 14px;
+  }
 }

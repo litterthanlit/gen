@@ -244,6 +244,24 @@
   --acc-w4-t1-b: #c2c5d1;
   --acc-w4-t6-a: #12141c;
   --acc-w4-t6-b: #2b3145;
+
+  /* Phase monochrome optical-thread tokens (archival cotton rag & carbon ink) */
+  --phase-ground: #f4f1ec;
+  --phase-paper: #fbf9f5;
+  --phase-frame: #dcd5ca;
+  --phase-ink-crest: #0c0b0a;
+  --phase-ink-primary: #22201e;
+  --phase-ink-secondary: #68635c;
+  --phase-ink-trough: #b8b2a8;
+
+  /* Tide monochrome water-canvas tokens (carved cotton-rag relief & sumi ink) */
+  --tide-ground: #f4f1ec;
+  --tide-paper: #fbf9f5;
+  --tide-frame: #dcd5ca;
+  --tide-ink-crest: #0c0b0a;
+  --tide-ink-primary: #22201e;
+  --tide-ink-secondary: #68635c;
+  --tide-ink-trough: #b8b2a8;
 }
 
 /* Darkroom world (warm carbon ground & quiet bone ink) */
@@ -313,6 +331,24 @@
   --acc-w4-t1-b: #363c52;
   --acc-w4-t6-a: #dfe4ed;
   --acc-w4-t6-b: #f5f3ee;
+
+  /* Phase monochrome optical-thread tokens (darkroom obsidian & bone-platinum threads) */
+  --phase-ground: #060607;
+  --phase-paper: #08080a;
+  --phase-frame: #232224;
+  --phase-ink-crest: #fcfaf5;
+  --phase-ink-primary: #dad6ce;
+  --phase-ink-secondary: #7c7872;
+  --phase-ink-trough: #343332;
+
+  /* Tide monochrome water-canvas tokens (darkroom obsidian & brushed mercury-silk) */
+  --tide-ground: #080809;
+  --tide-paper: #0b0b0d;
+  --tide-frame: #232224;
+  --tide-ink-crest: #faf8f4;
+  --tide-ink-primary: #d0ccc4;
+  --tide-ink-secondary: #75716c;
+  --tide-ink-trough: #2e2d2c;
 }
 
 @media (prefers-reduced-motion: reduce) {
