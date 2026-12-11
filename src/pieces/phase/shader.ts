@@ -28,6 +28,7 @@ export interface PhaseThreadUniforms {
   uPulseAmp: THREE.IUniform<number>;
   uMoldPos: THREE.IUniform<THREE.Vector4[]>;
   uMoldDir: THREE.IUniform<THREE.Vector4[]>;
+  uInteractGlow: THREE.IUniform<number>;
   uIntro: THREE.IUniform<number>;
 }
 
@@ -183,21 +184,30 @@ const VERTEX_SHADER = /* glsl */ `
   varying float vEdgeFade;
   varying float vReflectFade;
 
-  // Form 0: Draped Billowing Silk Veil
+  // Form 0: Monumental Multi-Crest Draped Silk Veil
   vec3 evalVeil(vec2 uv, float t) {
     float u = uv.x;
     float v = uv.y;
-    float x = (u - 0.5) * 4.55;
-    float y = (v - 0.5) * 2.15;
+    float uC = u - 0.5;
+    float vC = v - 0.5;
 
-    float w1 = sin(u * PI2 * (uHarmA * 0.52) + v * PI * 2.1 - t * 0.55);
-    float w2 = cos(u * PI2 * (uHarmB * 0.45) - v * PI * 3.0 + t * 0.42);
-    float ribbonArc = sin(u * PI * 2.2 - t * 0.25) * 0.36;
-    float wingCurl = pow(abs(u - 0.5) * 2.0, 2.2) * sin(v * PI) * 0.34;
+    float x = uC * 5.25;
+    float y = vC * 2.05;
 
-    x += sin(v * PI2 + u * 2.4 + t * 0.24) * 0.14;
-    y += ribbonArc + w1 * 0.28 + w2 * 0.15;
-    float z = cos(u * PI * 2.4 + v * 2.5 + t * 0.32) * 0.68 + w1 * 0.32 - w2 * 0.22 + wingCurl;
+    // Three graceful billowing architectural S-crests with counter-phase translucent folds
+    float envX = sin(u * PI);
+    float primaryWave = sin(u * PI * 3.15 + vC * 2.1 - t * 0.44) * 0.44;
+    float counterWave = cos(u * PI * (uHarmA * 0.65 + 2.2) - vC * 3.4 + t * 0.34) * 0.24;
+    float rippleWave = sin(u * PI * 5.2 + v * PI * 2.4 - t * 0.52) * 0.11 * envX;
+
+    // Subtle drape lift across horizontal wings + gentle ribbon twist so seams cross cleanly
+    float wingLift = sin(u * PI * 2.0 - 0.4) * 0.26 * (0.45 + 0.55 * v);
+    float twistZ = sin(u * PI * 2.6 + vC * 2.8 + t * 0.26) * 0.72;
+    float backFold = cos(u * PI * 4.2 - vC * 2.2 - t * 0.30) * 0.34;
+
+    x += sin(v * PI * 2.0 + u * 3.2 + t * 0.22) * 0.14;
+    y += primaryWave + counterWave * 0.65 + wingLift + rippleWave;
+    float z = twistZ + backFold + counterWave * 0.85;
     return vec3(x, y, z);
   }
 
@@ -386,9 +396,9 @@ const VERTEX_SHADER = /* glsl */ `
     vec2 screenDir = deltaLen > 0.0001 ? screenDelta / deltaLen : vec2(1.0, 0.0);
     vec2 screenPerp = vec2(-screenDir.y, screenDir.x);
 
-    float layerW = vLayer > 0.5 ? 0.72 : 1.0;
-    float baseHalfPx = mix(0.82, 1.85, pow(vCaustic, 1.25)) * layerW;
-    float halfPx = baseHalfPx * (1.0 + vBlur * 1.35) * (uReflect > 0.5 ? 1.85 : 1.0);
+    float layerW = vLayer > 0.5 ? 0.66 : 1.0;
+    float baseHalfPx = mix(0.64, 1.32, pow(vCaustic, 1.3)) * layerW;
+    float halfPx = baseHalfPx * (1.0 + vBlur * 1.15) * (uReflect > 0.5 ? 1.85 : 1.0);
 
     vec2 ndcOffset = (screenPerp * side * halfPx * 2.0) / max(uResolution, vec2(1.0));
     clip0.xy += ndcOffset * clip0.w;
@@ -405,6 +415,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uPrimary;
   uniform vec3 uSecondary;
   uniform vec3 uTrough;
+  uniform float uInteractGlow;
   uniform float uIntro;
 
   varying float vCaustic;
@@ -417,23 +428,23 @@ const FRAGMENT_SHADER = /* glsl */ `
 
   void main() {
     float c = clamp(vCaustic, 0.0, 1.0);
-    float layerScale = vLayer > 0.5 ? 0.30 : 1.0;
+    float layerScale = vLayer > 0.5 ? 0.28 : 1.0;
 
-    // Gaussian cross-ribbon optical fiber profile with true DoF bokeh softening
-    float sharpness = mix(3.6, 1.35, vBlur);
+    // Razor-sharp Gaussian optical fiber profile with gentle DoF softening on back-side threads
+    float sharpness = mix(4.2, 1.45, vBlur);
     float fiber = exp(-vAcross * vAcross * sharpness);
-    float dofEnergy = 1.0 / (1.0 + vBlur * 1.15);
+    float dofEnergy = 1.0 / (1.0 + vBlur * 1.1);
 
     vec3 ink;
     float baseAlpha;
     if (uIsLight < 0.5) {
-      // Darkroom HDR additive photon stacking: caustic crests exceed 1.0 to drive silky bloom
-      ink = c < 0.52
-        ? mix(uSecondary, uPrimary, c / 0.52)
-        : mix(uPrimary, uCrest, (c - 0.52) / 0.48);
-      float hdrBoost = 1.0 + pow(c, 2.2) * 0.95;
+      // Crisp monochrome optical threads at rest; HDR radiance awakens smoothly when interacting
+      ink = c < 0.54
+        ? mix(uSecondary, uPrimary, c / 0.54)
+        : mix(uPrimary, uCrest, (c - 0.54) / 0.46);
+      float hdrBoost = 1.0 + uInteractGlow * pow(c, 2.0) * 1.15;
       ink *= hdrBoost;
-      baseAlpha = mix(0.22, 0.76, pow(c, 1.2));
+      baseAlpha = mix(0.20, 0.68, pow(c, 1.25));
     } else {
       // Archival cotton-rag ink stacking
       ink = c < 0.45
@@ -475,7 +486,7 @@ export function createPhaseRibbonMaterial(isReflection = false): {
 
   const uniforms: PhaseThreadUniforms = {
     uTime: { value: 0 },
-    uMorph: { value: 1.0 },
+    uMorph: { value: 0.0 },
     uIsLight: { value: isLightInit ? 1 : 0 },
     uHarmA: { value: 3.0 },
     uHarmB: { value: 2.0 },
@@ -497,6 +508,7 @@ export function createPhaseRibbonMaterial(isReflection = false): {
     uPulseAmp: { value: 0 },
     uMoldPos: { value: moldPos },
     uMoldDir: { value: moldDir },
+    uInteractGlow: { value: 0 },
     uIntro: { value: 1 },
   };
 

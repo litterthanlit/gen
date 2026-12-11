@@ -60,7 +60,7 @@ export const phasePiece: PieceDefinition = {
       btn.className = 'morph-stop';
       btn.id = `phase-form-${label.toLowerCase()}`;
       btn.textContent = label;
-      btn.setAttribute('aria-pressed', idx === 1 ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', idx === 0 ? 'true' : 'false');
       stopButtons.push(btn);
       rail.appendChild(btn);
     });
@@ -75,15 +75,16 @@ export const phasePiece: PieceDefinition = {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = 1.04;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, 1.6, 0.1, 45);
 
-    // Cinema post-processing pipeline: HDR RenderPass -> High-threshold Caustic Bloom -> ACES Output -> Subtle Film Grain
+    // Cinema post-processing pipeline: HDR RenderPass -> Interaction-gated Caustic Bloom -> Output -> Film Grain
     const composer = new EffectComposer(renderer);
     const renderPass = new RenderPass(scene, camera);
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(1440, 900), 0.56, 0.72, 0.74);
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(1440, 900), 0.0, 0.58, 0.78);
+    bloomPass.enabled = false;
     const outputPass = new OutputPass();
     const grainPass = new ShaderPass(FILMIC_GRAIN_SHADER);
     composer.addPass(renderPass);
@@ -127,13 +128,13 @@ export const phasePiece: PieceDefinition = {
       scene.background = ground;
       renderer.setClearColor(ground, 1);
 
-      // ACES Filmic HDR bloom in Darkroom; exact unshifted warm cotton-rag tone in Light mode
+      // ACES Filmic in Darkroom; exact unshifted warm cotton-rag tone in Light mode
       renderer.toneMapping = light ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = light ? 1.0 : 1.04;
-      bloomPass.enabled = !light;
-      bloomPass.strength = light ? 0 : 0.36;
-      bloomPass.radius = 0.62;
-      bloomPass.threshold = 0.82;
+      if (light) {
+        bloomPass.enabled = false;
+        bloomPass.strength = 0;
+      }
 
       // Mirror reflection shines softly on darkroom concrete; light mode uses soft ambient floor shadow instead
       reflectMesh.visible = !light;
@@ -157,11 +158,12 @@ export const phasePiece: PieceDefinition = {
     }
     applyHarmonicSeed(currentSeed);
 
-    // Morph state (0 = Veil, 1 = Orb, 2 = Loop, 3 = Vessel)
-    let morph = 1.0;
-    let targetMorph = 1.0;
+    // Morph state (0 = Veil, 1 = Orb, 2 = Loop, 3 = Vessel; opens on Veil)
+    let morph = 0.0;
+    let targetMorph = 0.0;
     let morphVel = 0;
     let railScrubbing = false;
+    let interactGlow = 0;
 
     function syncRailUi(): void {
       const nearest = Math.round(clamp(morph, 0, FORM_NAMES.length - 1));
@@ -596,6 +598,39 @@ export const phasePiece: PieceDefinition = {
         pinchStrength = 0;
       }
 
+      let targetGlow = 0;
+      if (!reduced) {
+        if (interactionMode === 'mold') {
+          targetGlow = Math.max(targetGlow, 0.85 + pinchStrength * 0.15);
+        } else if (interactionMode === 'orbit') {
+          targetGlow = Math.max(targetGlow, 0.42);
+        }
+        if (railScrubbing || Math.abs(morphVel) > 0.08) {
+          targetGlow = Math.max(targetGlow, clamp(Math.abs(morphVel) * 0.55 + (railScrubbing ? 0.52 : 0), 0, 0.78));
+        }
+        if (mainMat.uniforms.uPulseAmp.value > 0.02) {
+          targetGlow = Math.max(targetGlow, clamp(mainMat.uniforms.uPulseAmp.value * 0.9, 0, 1.0));
+        }
+
+        // Fast luminous attack under a hand, calm photographic cool-down back to razor-sharp rest
+        const rate = targetGlow > interactGlow ? 8.5 : 2.6;
+        interactGlow = lerp(interactGlow, targetGlow, Math.min(1, dt * rate));
+        if (interactGlow < 0.003 && targetGlow === 0) {
+          interactGlow = 0;
+        }
+      } else {
+        interactGlow = 0;
+      }
+
+      if (!isLightMode) {
+        const activeBloom = interactGlow > 0.004;
+        bloomPass.enabled = activeBloom;
+        bloomPass.strength = activeBloom ? interactGlow * 0.42 : 0;
+      } else {
+        bloomPass.enabled = false;
+        bloomPass.strength = 0;
+      }
+
       sculptureGroup.rotation.set(pitch, yaw, 0);
       reflectGroup.rotation.set(pitch, yaw, 0);
 
@@ -604,6 +639,7 @@ export const phasePiece: PieceDefinition = {
         u.uMorph.value = morph;
         u.uHoverStrength.value = hoverStrength;
         u.uPinchStrength.value = pinchStrength;
+        u.uInteractGlow.value = interactGlow;
         u.uIntro.value = introFade;
       }
       grainPass.uniforms.uTime.value = reduced ? 0 : elapsed;
