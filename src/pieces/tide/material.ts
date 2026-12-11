@@ -8,6 +8,7 @@ export interface TideMaterialUniforms {
   uLineDensity: THREE.IUniform<number>;
   uWarpStrength: THREE.IUniform<number>;
   uEchoPhase: THREE.IUniform<number>;
+  uGround: THREE.IUniform<THREE.Color>;
   uPaper: THREE.IUniform<THREE.Color>;
   uFrame: THREE.IUniform<THREE.Color>;
   uCrest: THREE.IUniform<THREE.Color>;
@@ -67,6 +68,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uLineDensity;
   uniform float uWarpStrength;
   uniform float uEchoPhase;
+  uniform vec3 uGround;
   uniform vec3 uPaper;
   uniform vec3 uFrame;
   uniform vec3 uCrest;
@@ -118,22 +120,15 @@ const FRAGMENT_SHADER = /* glsl */ `
     float specKey = pow(max(dot(N, Hkey), 0.0), 42.0) * 0.42 + anisoKey * 0.58;
     float specRim = pow(max(dot(N, Hrim), 0.0), 22.0);
 
-    // Fresnel grazing sheen on steep sculpted ridges
     float ndotv = max(dot(N, V), 0.0);
     float fresnel = pow(1.0 - ndotv, 2.6);
-
-    // Micro cross-weave textile gleam inside highlights
     float microWeave = 0.90 + 0.10 * sin(vUv.x * 320.0 + vHeight * 12.0);
-
-    // Sculpted surface depth ambient occlusion (carved basins sink into velvet shadow)
     float valleyAo = smoothstep(-0.58, 0.36, vHeight);
 
-    // Soft-clamped optical caustic energy (never blows out to solid white)
     float slope = 1.0 - abs(N.z);
     float rawCaustic = vCurvature * 0.44 + slope * 0.62 + fresnel * 0.42 + specKey * 0.46;
     float caustic = clamp(rawCaustic / (1.0 + rawCaustic * 0.48), 0.0, 1.0);
 
-    // Fine silk-wave filaments + twin phase-offset micro-moiré weave
     float phasePrimary = vUv.y * uLineDensity + vHeight * uWarpStrength + (vUv.x - 0.5) * 0.35;
     float phaseEchoA =
       vUv.y * (uLineDensity * 1.012) +
@@ -145,19 +140,16 @@ const FRAGMENT_SHADER = /* glsl */ `
       vHeight * (uWarpStrength * 0.74) -
       uEchoPhase * 0.82;
 
-    // Razor-fine optical threads (never chunky scanlines)
     float wPrimary = mix(0.042, 0.118, pow(caustic, 1.2));
     float maskPrimary = filamentMask(phasePrimary, wPrimary);
     float maskEchoA = filamentMask(phaseEchoA, 0.036);
     float maskEchoB = filamentMask(phaseEchoB, 0.030);
 
-    // Whisper-subtle specular presence beneath active hand
     vec2 ptrDelta = (vUv - uPointerUv) * vec2(1.5, 1.0);
     float ptrGlow = exp(-dot(ptrDelta, ptrDelta) / 0.020) * uPointerActive * 0.12;
 
     vec3 color;
     if (uIsLight < 0.5) {
-      // DARKROOM WORLD: Deep obsidian velvet substrate + razor-fine brushed platinum silk
       vec3 substrate = uPaper * (0.45 + 0.55 * valleyAo);
       float reliefLight = (diffKey * 0.022 + diffRim * 0.016 + specKey * 0.095 * microWeave + specRim * 0.05);
       substrate += uPrimary * reliefLight;
@@ -177,11 +169,9 @@ const FRAGMENT_SHADER = /* glsl */ `
       color = mix(color, echoCol, clamp(echoWeight, 0.0, 0.7));
       color = mix(color, lineInk * microWeave, maskPrimary * (0.42 + 0.58 * caustic));
 
-      // Controlled backlit platinum caustic sheen along tight sculpted folds
       float foldBloom = pow(caustic, 2.4) * (0.14 + 0.36 * maskPrimary + specKey * 0.28);
       color += uCrest * (foldBloom + ptrGlow * (0.2 + 0.8 * maskPrimary));
     } else {
-      // LIGHT WORLD: Carved warm alabaster / cotton rag relief + fine sumi carbon silk threads
       vec3 substrate = uPaper;
       float shade = (1.0 - diffKey) * 0.11 + (1.0 - valleyAo) * 0.065;
       substrate = mix(substrate, uTrough, clamp(shade, 0.0, 0.26));
@@ -203,18 +193,15 @@ const FRAGMENT_SHADER = /* glsl */ `
       color = mix(color, uCrest, clamp(inkBite, 0.0, 0.48));
     }
 
-    // Crisp architectural hairline frame around the sculpted slab
-    vec2 edgeD = min(vUv, 1.0 - vUv);
-    float edgePx = min(edgeD.x / max(fwidth(vUv.x), 0.0001), edgeD.y / max(fwidth(vUv.y), 0.0001));
-    float border = 1.0 - smoothstep(0.6, 1.8, edgePx);
-    color = mix(color, uFrame, border * 0.9);
-
     // Subtle organic archival micro-grain
     float grain = (hash12(gl_FragCoord.xy) - 0.5) * (uIsLight < 0.5 ? 0.012 : 0.014);
     color += grain;
 
-    // Gentle intro dissolve on New seed
-    color = mix(uPaper, color, clamp(uIntro, 0.0, 1.0));
+    // Softly dissolve all four edges seamlessly into the infinite room ground (zero rectangular cutout)
+    float fadeX = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
+    float fadeY = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
+    float edgeDissolve = pow(fadeX * fadeY, 0.88);
+    color = mix(uGround, color, edgeDissolve * clamp(uIntro, 0.0, 1.0));
 
     gl_FragColor = vec4(max(color, 0.0), 1.0);
   }
@@ -234,6 +221,7 @@ export function createTideMaterial(): {
     uLineDensity: { value: 96 },
     uWarpStrength: { value: 2.2 },
     uEchoPhase: { value: 0.65 },
+    uGround: { value: initial.ground },
     uPaper: { value: initial.paper },
     uFrame: { value: initial.frame },
     uCrest: { value: initial.crest },
@@ -255,6 +243,7 @@ export function createTideMaterial(): {
   const syncTheme = (isLight: boolean) => {
     const c = readTideThreeColors();
     uniforms.uIsLight.value = isLight ? 1 : 0;
+    uniforms.uGround.value.copy(c.ground);
     uniforms.uPaper.value.copy(c.paper);
     uniforms.uFrame.value.copy(c.frame);
     uniforms.uCrest.value.copy(c.crest);

@@ -92,8 +92,8 @@ export const phasePiece: PieceDefinition = {
     composer.addPass(outputPass);
     composer.addPass(grainPass);
 
-    // Variable-width optical silk ribbons (shared geometry for main sculpture + diffused floor reflection)
-    const geometry = buildOpticalRibbonGeometry(168, 180, 44, 80);
+    // Variable-width optical silk ribbons (224 parallel threads, zero cross-hatch grid)
+    const geometry = buildOpticalRibbonGeometry(224, 188);
     const mainMat = createPhaseRibbonMaterial(false);
     const reflectMat = createPhaseRibbonMaterial(true);
 
