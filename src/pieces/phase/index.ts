@@ -6,18 +6,22 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { PieceDefinition, PieceMountContext, PieceTheme } from '../../gallery/types.ts';
 import { clamp, createPrng, formatSeed, lerp, randInt, randRange, randomSeed } from '../art-utils.ts';
+import { createSilkFlow, type HandStroke } from './flow.ts';
 import {
   buildOpticalRibbonGeometry,
   createGalleryFloorMaterial,
   createPhaseRibbonMaterial,
   FILMIC_GRAIN_SHADER,
-  MAX_MOLD_NODES,
   type PhaseThreadUniforms,
 } from './shader.ts';
 
 const FORM_NAMES = ['Veil', 'Orb', 'Loop', 'Vessel'] as const;
 const PRESET_STOPS = [0, 0.45, 1, 1.48, 2, 2.46, 3] as const;
 const FLOOR_Y = -1.96;
+/** How firmly a passing pointer stirs the silk, where a pressed one is 1. */
+const HOVER_GRIP = 0.12;
+/** A press that moves less than this is a tap or a hold, not a drag. */
+const STILL_TRAVEL_PX = 14;
 
 function describeMorphState(val: number): { label: string; slug: string } {
   const clamped = clamp(val, 0, FORM_NAMES.length - 1);
@@ -32,13 +36,6 @@ function describeMorphState(val: number): { label: string; slug: string } {
     label: `${FORM_NAMES[i0]} · ${FORM_NAMES[i1]}`,
     slug: `${FORM_NAMES[i0].toLowerCase()}-${FORM_NAMES[i1].toLowerCase()}`,
   };
-}
-
-interface MoldNodeState {
-  pos: THREE.Vector3;
-  dir: THREE.Vector3;
-  ray: THREE.Vector3;
-  strength: number;
 }
 
 /** Where the pointer aims at the sculpture, in sculpture-local space. */
@@ -157,6 +154,7 @@ export const phasePiece: PieceDefinition = {
     scene.add(floorMesh);
 
     const allUniformSets: PhaseThreadUniforms[] = [mainMat.uniforms, reflectMat.uniforms];
+    const flow = createSilkFlow(renderer, allUniformSets);
 
     let isLightMode = document.documentElement.dataset.theme !== 'dark';
     const applyTheme = (light: boolean) => {
@@ -181,21 +179,24 @@ export const phasePiece: PieceDefinition = {
     };
     applyTheme(isLightMode);
 
-    // Seeded harmonic voice
-    let currentSeed = randomSeed();
+    // Seeded harmonic voice; the silk eases toward it so a new cast flows in from the last one
+    let currentSeed = 0;
+    let targetHarmA = 0;
+    let targetHarmB = 0;
     function applyHarmonicSeed(seed: number): void {
       currentSeed = seed;
       const rng = createPrng(seed);
-      const harmA = randInt(rng, 2, 5);
-      const harmB = randRange(rng, 1.8, 3.8);
-      const twist = rng() > 0.5 ? 1.5 : 2.5;
+      targetHarmA = randInt(rng, 2, 5);
+      targetHarmB = randRange(rng, 1.8, 3.8);
+    }
+    function easeHarmonics(amount: number): void {
       for (const u of allUniformSets) {
-        u.uHarmA.value = harmA;
-        u.uHarmB.value = harmB;
-        u.uTwist.value = twist;
+        u.uHarmA.value = lerp(u.uHarmA.value, targetHarmA, amount);
+        u.uHarmB.value = lerp(u.uHarmB.value, targetHarmB, amount);
       }
     }
-    applyHarmonicSeed(currentSeed);
+    applyHarmonicSeed(randomSeed());
+    easeHarmonics(1);
 
     // Morph state (0 = Veil, 1 = Orb, 2 = Loop, 3 = Vessel; continuous in-between creases)
     let morph = 0.0;
@@ -357,42 +358,37 @@ export const phasePiece: PieceDefinition = {
       syncRailUi();
     }
 
-    // 3D rotation, inertia, mold nodes, pinch & shockwave state
+    // 3D rotation, inertia, hand stroke, pinch & shockwave state
     let yaw = 0.26;
     let pitch = 0.14;
     let velYaw = 0;
     let velPitch = 0;
     let userTookControl = false;
-
-    const moldNodes: MoldNodeState[] = [];
-    for (let i = 0; i < MAX_MOLD_NODES; i++) {
-      moldNodes.push({
-        pos: new THREE.Vector3(),
-        dir: new THREE.Vector3(),
-        ray: new THREE.Vector3(0, 0, -1),
-        strength: 0,
-      });
-    }
-    let nextMoldIdx = 0;
+    let idleSpin = 1;
 
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
     const interactionPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
     const hitWorld = new THREE.Vector3();
-    const prevLocal = new THREE.Vector3();
     const invMatrix = new THREE.Matrix4();
     const worldSphere = new THREE.Sphere(new THREE.Vector3(), 1.95);
 
     let activePointerId: number | null = null;
     let interactionMode: 'none' | 'mold' | 'orbit' = 'none';
     let hoverActive = false;
-    let hoverStrength = 0;
     let pinchStrength = 0;
+    let pinchVel = 0;
     let downTime = 0;
     let lastClientX = 0;
     let lastClientY = 0;
     let travelPx = 0;
-    let hasPrevLocal = false;
+
+    // Where the hand was when the silk last moved; the gap to lastClient is the next stroke
+    let strokeClientX = 0;
+    let strokeClientY = 0;
+    const prevSpin = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(pitch, yaw, 0));
+    const spin = new THREE.Matrix4();
+    const spinDelta = new THREE.Matrix3();
 
     function projectPointer(clientX: number, clientY: number): PointerAim {
       const rect = canvas.getBoundingClientRect();
@@ -431,17 +427,19 @@ export const phasePiece: PieceDefinition = {
       }
     }
 
-    function addMoldPull(aim: PointerAim, delta: THREE.Vector3): void {
-      const node = moldNodes[nextMoldIdx];
-      nextMoldIdx = (nextMoldIdx + 1) % MAX_MOLD_NODES;
-      node.pos.copy(aim.pos);
-      node.ray.copy(aim.ray);
-      const len = delta.length();
-      if (len > 0.001) {
-        node.dir.copy(delta).divideScalar(len);
-        // Pull as far as the hand moved; any more and the silk overshoots the pointer
-        node.strength = Math.min(len, 0.62);
+    /** Hand movement since the last call, measured against the sculpture as it stands now. */
+    function takeStroke(): HandStroke {
+      const from = projectPointer(strokeClientX, strokeClientY);
+      const to = projectPointer(lastClientX, lastClientY);
+      strokeClientX = lastClientX;
+      strokeClientY = lastClientY;
+      let grip = 0;
+      if (interactionMode === 'mold') {
+        grip = 1;
+      } else if (interactionMode === 'none' && hoverActive && !prefersReducedMotion()) {
+        grip = HOVER_GRIP;
       }
+      return { from: from.pos, to: to.pos, ray: to.ray, grip };
     }
 
     const onContextMenu = (event: MouseEvent): void => {
@@ -453,19 +451,16 @@ export const phasePiece: PieceDefinition = {
       userTookControl = true;
       activePointerId = event.pointerId;
       downTime = performance.now();
-      lastClientX = event.clientX;
-      lastClientY = event.clientY;
+      lastClientX = strokeClientX = event.clientX;
+      lastClientY = strokeClientY = event.clientY;
       travelPx = 0;
 
       const aim = projectPointer(event.clientX, event.clientY);
       const forceOrbit = event.button === 2 || event.shiftKey || !aim.onSculpture;
       interactionMode = forceOrbit ? 'orbit' : 'mold';
 
-      prevLocal.copy(aim.pos);
-      hasPrevLocal = true;
       for (const u of allUniformSets) {
         u.uPointerRay.value.copy(aim.ray);
-        u.uHoverPos.value.copy(aim.pos);
         u.uPinchPos.value.copy(aim.pos);
       }
 
@@ -476,17 +471,19 @@ export const phasePiece: PieceDefinition = {
 
     const onPointerMove = (event: PointerEvent): void => {
       const aim = projectPointer(event.clientX, event.clientY);
+      if (activePointerId === null && !hoverActive) {
+        strokeClientX = event.clientX;
+        strokeClientY = event.clientY;
+      }
       hoverActive = aim.onSculpture;
-      for (const u of allUniformSets) {
-        u.uPointerRay.value.copy(aim.ray);
-        u.uHoverPos.value.copy(aim.pos);
+      const dx = event.clientX - lastClientX;
+      const dy = event.clientY - lastClientY;
+      if (activePointerId === null || activePointerId === event.pointerId) {
+        lastClientX = event.clientX;
+        lastClientY = event.clientY;
       }
 
       if (activePointerId === event.pointerId) {
-        const dx = event.clientX - lastClientX;
-        const dy = event.clientY - lastClientY;
-        lastClientX = event.clientX;
-        lastClientY = event.clientY;
         travelPx += Math.hypot(dx, dy);
 
         if (interactionMode === 'orbit') {
@@ -496,14 +493,8 @@ export const phasePiece: PieceDefinition = {
           velPitch = dy * 0.0038;
         } else if (interactionMode === 'mold') {
           for (const u of allUniformSets) {
+            u.uPointerRay.value.copy(aim.ray);
             u.uPinchPos.value.copy(aim.pos);
-          }
-          if (hasPrevLocal) {
-            const delta = aim.pos.clone().sub(prevLocal);
-            if (delta.length() > 0.045) {
-              addMoldPull(aim, delta);
-              prevLocal.copy(aim.pos);
-            }
           }
           yaw += dx * 0.0014;
           pitch = clamp(pitch + dy * 0.0011, -1.1, 1.1);
@@ -519,10 +510,9 @@ export const phasePiece: PieceDefinition = {
       const aim = projectPointer(event.clientX, event.clientY);
       const heldMs = performance.now() - downTime;
 
-      if (!prefersReducedMotion()) {
-        if (interactionMode === 'mold' && (travelPx < 10 || heldMs > 240)) {
-          triggerPulseAt(aim, heldMs > 240 ? 1.15 : 0.85);
-        }
+      // A tap or a hold sends out a ring; a drag already leaves its own swell
+      if (!prefersReducedMotion() && interactionMode === 'mold' && travelPx < STILL_TRAVEL_PX) {
+        triggerPulseAt(aim, heldMs > 240 ? 1.15 : 0.85);
       }
 
       if (canvas.hasPointerCapture(event.pointerId)) {
@@ -530,7 +520,6 @@ export const phasePiece: PieceDefinition = {
       }
       activePointerId = null;
       interactionMode = 'none';
-      hasPrevLocal = false;
       canvas.setAttribute('data-cursor', hoverActive ? 'grab' : 'move');
       ensureLoop();
     };
@@ -583,12 +572,13 @@ export const phasePiece: PieceDefinition = {
       const reduced = prefersReducedMotion();
       const isPinching =
         interactionMode === 'mold' &&
-        travelPx < 14 &&
+        travelPx < STILL_TRAVEL_PX &&
         performance.now() - downTime > 180;
 
       if (!reduced) {
         elapsed += dt;
         introFade = Math.min(1, introFade + dt * 2.4);
+        easeHarmonics(Math.min(1, dt * 2.2));
 
         if (!railScrubbing) {
           const diff = targetMorph - morph;
@@ -602,8 +592,9 @@ export const phasePiece: PieceDefinition = {
           syncRailUi();
         }
 
+        idleSpin = lerp(idleSpin, userTookControl ? 0 : 1, Math.min(1, dt * 2.5));
+        yaw += dt * 0.14 * idleSpin;
         if (!userTookControl) {
-          yaw += dt * 0.14;
           pitch = 0.14 + Math.sin(elapsed * 0.25) * 0.05;
         } else if (interactionMode !== 'orbit') {
           yaw += velYaw;
@@ -613,12 +604,9 @@ export const phasePiece: PieceDefinition = {
           velPitch *= drag;
         }
 
-        hoverStrength = lerp(
-          hoverStrength,
-          hoverActive && interactionMode === 'none' ? 1.0 : 0.0,
-          Math.min(1, dt * 6.0),
-        );
-        pinchStrength = lerp(pinchStrength, isPinching ? 1.0 : 0.0, Math.min(1, dt * 5.2));
+        // Underdamped, so a pinch gathers with weight and blooms open when it is let go
+        pinchVel += (((isPinching ? 1 : 0) - pinchStrength) * 42 - pinchVel * 5.6) * dt;
+        pinchStrength += pinchVel * dt;
 
         if (mainMat.uniforms.uPulseAmp.value > 0.004) {
           const nextAge = mainMat.uniforms.uPulseAge.value + dt;
@@ -631,28 +619,16 @@ export const phasePiece: PieceDefinition = {
         }
       } else {
         introFade = 1;
-        hoverStrength = 0;
         pinchStrength = isPinching ? 1 : 0;
-      }
-
-      // Reduced motion keeps the molded shape instead of letting it drift back
-      const moldDecay = reduced ? 1 : Math.pow(0.84, dt);
-      for (let i = 0; i < MAX_MOLD_NODES; i++) {
-        const n = moldNodes[i];
-        n.strength *= moldDecay;
-        if (n.strength < 0.002) n.strength = 0;
-        for (const u of allUniformSets) {
-          u.uMoldPos.value[i].set(n.pos.x, n.pos.y, n.pos.z, n.strength);
-          u.uMoldDir.value[i].set(n.dir.x, n.dir.y, n.dir.z, 0);
-          u.uMoldRay.value[i].copy(n.ray);
-        }
+        pinchVel = 0;
       }
 
       let targetGlow = 0;
       if (!reduced) {
         sliderMotion = Math.max(0, sliderMotion * Math.pow(0.002, dt) - dt * 0.65);
         if (interactionMode === 'mold') {
-          targetGlow = Math.max(targetGlow, 0.85 + pinchStrength * 0.15);
+          // Gathered silk already brightens itself, so the bloom stays low enough to read the threads
+          targetGlow = Math.max(targetGlow, 0.5 + Math.max(0, pinchStrength) * 0.3);
         } else if (interactionMode === 'orbit') {
           targetGlow = Math.max(targetGlow, 0.42);
         }
@@ -687,16 +663,20 @@ export const phasePiece: PieceDefinition = {
 
       sculptureGroup.rotation.set(pitch, yaw, 0);
       reflectGroup.rotation.set(pitch, yaw, 0);
+      spin.makeRotationFromEuler(sculptureGroup.rotation);
+      spinDelta.setFromMatrix4(prevSpin.premultiply(invMatrix.copy(spin).transpose()));
+      prevSpin.copy(spin);
 
       for (const u of allUniformSets) {
         u.uTime.value = reduced ? 0 : elapsed;
         u.uMorph.value = morph;
-        u.uHoverStrength.value = hoverStrength;
         u.uPinchStrength.value = pinchStrength;
         u.uInteractGlow.value = interactGlow;
         u.uIntro.value = introFade;
       }
       grainPass.uniforms.uTime.value = reduced ? 0 : elapsed;
+
+      flow.step(dt, takeStroke(), spinDelta, reduced);
 
       composer.render();
     }
@@ -723,17 +703,14 @@ export const phasePiece: PieceDefinition = {
 
     function regenerate(): void {
       applyHarmonicSeed(randomSeed());
-      for (const n of moldNodes) {
-        n.strength = 0;
-      }
-      for (const u of allUniformSets) {
-        u.uPulseAmp.value = 0;
+      if (prefersReducedMotion()) {
+        easeHarmonics(1);
+        flow.clear();
       }
       const nextStop =
         PRESET_STOPS.find((stop) => stop > targetMorph + 0.08) ?? PRESET_STOPS[0];
       const { label } = describeMorphState(nextStop);
       morphTo(nextStop, label);
-      introFade = prefersReducedMotion() ? 1 : 0.25;
       renderFrame(0);
       ensureLoop();
     }
@@ -785,6 +762,7 @@ export const phasePiece: PieceDefinition = {
         canvas.removeEventListener('pointerleave', onPointerLeave);
         canvas.removeEventListener('wheel', onWheel);
         window.removeEventListener('keydown', onKeyDown);
+        flow.dispose();
         composer.dispose();
         geometry.dispose();
         floorGeo.dispose();
