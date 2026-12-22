@@ -19,15 +19,18 @@ export interface PhaseThreadUniforms {
   uPrimary: THREE.IUniform<THREE.Color>;
   uSecondary: THREE.IUniform<THREE.Color>;
   uTrough: THREE.IUniform<THREE.Color>;
+  uPointerRay: THREE.IUniform<THREE.Vector3>;
   uHoverPos: THREE.IUniform<THREE.Vector3>;
   uHoverStrength: THREE.IUniform<number>;
   uPinchPos: THREE.IUniform<THREE.Vector3>;
   uPinchStrength: THREE.IUniform<number>;
   uPulsePos: THREE.IUniform<THREE.Vector3>;
+  uPulseRay: THREE.IUniform<THREE.Vector3>;
   uPulseAge: THREE.IUniform<number>;
   uPulseAmp: THREE.IUniform<number>;
   uMoldPos: THREE.IUniform<THREE.Vector4[]>;
   uMoldDir: THREE.IUniform<THREE.Vector4[]>;
+  uMoldRay: THREE.IUniform<THREE.Vector3[]>;
   uInteractGlow: THREE.IUniform<number>;
   uIntro: THREE.IUniform<number>;
 }
@@ -128,15 +131,18 @@ const VERTEX_SHADER = /* glsl */ `
   uniform float uFocusZ;
   uniform float uReflect;
   uniform float uFloorY;
+  uniform vec3 uPointerRay;
   uniform vec3 uHoverPos;
   uniform float uHoverStrength;
   uniform vec3 uPinchPos;
   uniform float uPinchStrength;
   uniform vec3 uPulsePos;
+  uniform vec3 uPulseRay;
   uniform float uPulseAge;
   uniform float uPulseAmp;
   uniform vec4 uMoldPos[MAX_MOLDS];
   uniform vec4 uMoldDir[MAX_MOLDS];
+  uniform vec3 uMoldRay[MAX_MOLDS];
 
   varying float vCaustic;
   varying float vAcross;
@@ -307,6 +313,13 @@ const VERTEX_SHADER = /* glsl */ `
     return evalVessel(uv, t);
   }
 
+  // Offset from a touch measured across its line of sight. The silk is translucent and folds
+  // over itself, so no single depth is "the" touched surface: every layer under the pointer is.
+  vec3 acrossRay(vec3 p, vec3 origin, vec3 ray) {
+    vec3 d = p - origin;
+    return d - ray * dot(d, ray);
+  }
+
   vec3 evalSculpture(vec2 uv, float t, out float localStress) {
     float m = clamp(uMorph, 0.0, 2.9999);
     int i0 = int(floor(m));
@@ -328,7 +341,7 @@ const VERTEX_SHADER = /* glsl */ `
     for (int i = 0; i < MAX_MOLDS; i++) {
       float strength = uMoldPos[i].w;
       if (abs(strength) > 0.002) {
-        vec3 delta = p - uMoldPos[i].xyz;
+        vec3 delta = acrossRay(p, uMoldPos[i].xyz, uMoldRay[i]);
         float distSq = dot(delta, delta);
         float w = exp(-distSq / 0.42) * strength;
         p += uMoldDir[i].xyz * w;
@@ -337,29 +350,29 @@ const VERTEX_SHADER = /* glsl */ `
     }
 
     if (uHoverStrength > 0.005) {
-      vec3 hd = p - uHoverPos;
+      vec3 hd = acrossRay(p, uHoverPos, uPointerRay);
       float hDistSq = dot(hd, hd);
       float hw = exp(-hDistSq / 0.38) * uHoverStrength;
-      p += normalize(hd + vec3(0.0001)) * hw * 0.16;
+      p += hd * hw * 0.45;
       localStress += hw * 0.38;
     }
 
     if (uPinchStrength > 0.005) {
-      vec3 pd = uPinchPos - p;
+      vec3 pd = -acrossRay(p, uPinchPos, uPointerRay);
       float pDistSq = dot(pd, pd);
       float pw = exp(-pDistSq / 0.52) * uPinchStrength;
-      p += pd * (pw * 0.54);
-      localStress += pw * 1.35;
+      p += pd * (pw * 0.46);
+      localStress += pw * 0.6;
     }
 
     if (uPulseAmp > 0.005) {
-      vec3 rVec = p - uPulsePos;
+      vec3 rVec = acrossRay(p, uPulsePos, uPulseRay);
       float rDist = length(rVec);
       float front = uPulseAge * 2.85;
       float band = exp(-pow((rDist - front) / 0.34, 2.0));
       float wave = sin((rDist - front) * 16.0) * band * uPulseAmp;
-      p += normalize(rVec + vec3(0.0001)) * (wave * 0.15);
-      localStress += abs(wave) * 0.92;
+      p += normalize(rVec + vec3(0.0001)) * (wave * 0.09);
+      localStress += abs(wave) * 0.5;
     }
 
     return p;
@@ -523,9 +536,11 @@ export function createPhaseRibbonMaterial(isReflection = false): {
 
   const moldPos: THREE.Vector4[] = [];
   const moldDir: THREE.Vector4[] = [];
+  const moldRay: THREE.Vector3[] = [];
   for (let i = 0; i < MAX_MOLD_NODES; i++) {
     moldPos.push(new THREE.Vector4(0, 0, 0, 0));
     moldDir.push(new THREE.Vector4(0, 0, 0, 0));
+    moldRay.push(new THREE.Vector3(0, 0, -1));
   }
 
   const uniforms: PhaseThreadUniforms = {
@@ -543,15 +558,18 @@ export function createPhaseRibbonMaterial(isReflection = false): {
     uPrimary: { value: initial.primary },
     uSecondary: { value: initial.secondary },
     uTrough: { value: initial.trough },
+    uPointerRay: { value: new THREE.Vector3(0, 0, -1) },
     uHoverPos: { value: new THREE.Vector3(0, 0, 0) },
     uHoverStrength: { value: 0 },
     uPinchPos: { value: new THREE.Vector3(0, 0, 0) },
     uPinchStrength: { value: 0 },
     uPulsePos: { value: new THREE.Vector3(0, 0, 0) },
+    uPulseRay: { value: new THREE.Vector3(0, 0, -1) },
     uPulseAge: { value: 10 },
     uPulseAmp: { value: 0 },
     uMoldPos: { value: moldPos },
     uMoldDir: { value: moldDir },
+    uMoldRay: { value: moldRay },
     uInteractGlow: { value: 0 },
     uIntro: { value: 1 },
   };

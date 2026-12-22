@@ -37,7 +37,15 @@ function describeMorphState(val: number): { label: string; slug: string } {
 interface MoldNodeState {
   pos: THREE.Vector3;
   dir: THREE.Vector3;
+  ray: THREE.Vector3;
   strength: number;
+}
+
+/** Where the pointer aims at the sculpture, in sculpture-local space. */
+interface PointerAim {
+  pos: THREE.Vector3;
+  ray: THREE.Vector3;
+  onSculpture: boolean;
 }
 
 export const phasePiece: PieceDefinition = {
@@ -361,6 +369,7 @@ export const phasePiece: PieceDefinition = {
       moldNodes.push({
         pos: new THREE.Vector3(),
         dir: new THREE.Vector3(),
+        ray: new THREE.Vector3(0, 0, -1),
         strength: 0,
       });
     }
@@ -370,7 +379,6 @@ export const phasePiece: PieceDefinition = {
     const ndc = new THREE.Vector2();
     const interactionPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
     const hitWorld = new THREE.Vector3();
-    const hitLocal = new THREE.Vector3();
     const prevLocal = new THREE.Vector3();
     const invMatrix = new THREE.Matrix4();
     const worldSphere = new THREE.Sphere(new THREE.Vector3(), 1.95);
@@ -386,10 +394,7 @@ export const phasePiece: PieceDefinition = {
     let travelPx = 0;
     let hasPrevLocal = false;
 
-    function projectPointer(clientX: number, clientY: number): {
-      local: THREE.Vector3;
-      onSculpture: boolean;
-    } {
+    function projectPointer(clientX: number, clientY: number): PointerAim {
       const rect = canvas.getBoundingClientRect();
       ndc.set(
         ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
@@ -400,38 +405,42 @@ export const phasePiece: PieceDefinition = {
       const veilFactor = 1 - clamp(morph, 0, 1);
       worldSphere.center.copy(sculptureGroup.position);
       worldSphere.radius = lerp(1.75, 2.55, veilFactor);
-      const onSphere = raycaster.ray.intersectSphere(worldSphere, hitWorld) !== null;
+      const onSculpture = raycaster.ray.intersectsSphere(worldSphere);
 
       interactionPlane.setFromNormalAndCoplanarPoint(
         new THREE.Vector3(0, 0, 1),
         sculptureGroup.position,
       );
-      if (!onSphere) {
-        raycaster.ray.intersectPlane(interactionPlane, hitWorld);
-      }
+      raycaster.ray.intersectPlane(interactionPlane, hitWorld);
 
       sculptureGroup.updateMatrixWorld(true);
       invMatrix.copy(sculptureGroup.matrixWorld).invert();
-      hitLocal.copy(hitWorld).applyMatrix4(invMatrix);
-      return { local: hitLocal.clone(), onSculpture: onSphere };
+      return {
+        pos: hitWorld.clone().applyMatrix4(invMatrix),
+        ray: raycaster.ray.direction.clone().transformDirection(invMatrix),
+        onSculpture,
+      };
     }
 
-    function triggerPulseAt(localPos: THREE.Vector3, amp = 1.0): void {
+    function triggerPulseAt(aim: PointerAim, amp = 1.0): void {
       for (const u of allUniformSets) {
-        u.uPulsePos.value.copy(localPos);
+        u.uPulsePos.value.copy(aim.pos);
+        u.uPulseRay.value.copy(aim.ray);
         u.uPulseAge.value = 0;
         u.uPulseAmp.value = amp;
       }
     }
 
-    function addMoldPull(pos: THREE.Vector3, delta: THREE.Vector3): void {
+    function addMoldPull(aim: PointerAim, delta: THREE.Vector3): void {
       const node = moldNodes[nextMoldIdx];
       nextMoldIdx = (nextMoldIdx + 1) % MAX_MOLD_NODES;
-      node.pos.copy(pos);
+      node.pos.copy(aim.pos);
+      node.ray.copy(aim.ray);
       const len = delta.length();
       if (len > 0.001) {
         node.dir.copy(delta).divideScalar(len);
-        node.strength = clamp(len * 2.2, 0.14, 0.62);
+        // Pull as far as the hand moved; any more and the silk overshoots the pointer
+        node.strength = Math.min(len, 0.62);
       }
     }
 
@@ -448,15 +457,16 @@ export const phasePiece: PieceDefinition = {
       lastClientY = event.clientY;
       travelPx = 0;
 
-      const proj = projectPointer(event.clientX, event.clientY);
-      const forceOrbit = event.button === 2 || event.shiftKey || !proj.onSculpture;
+      const aim = projectPointer(event.clientX, event.clientY);
+      const forceOrbit = event.button === 2 || event.shiftKey || !aim.onSculpture;
       interactionMode = forceOrbit ? 'orbit' : 'mold';
 
-      prevLocal.copy(proj.local);
+      prevLocal.copy(aim.pos);
       hasPrevLocal = true;
       for (const u of allUniformSets) {
-        u.uHoverPos.value.copy(proj.local);
-        u.uPinchPos.value.copy(proj.local);
+        u.uPointerRay.value.copy(aim.ray);
+        u.uHoverPos.value.copy(aim.pos);
+        u.uPinchPos.value.copy(aim.pos);
       }
 
       canvas.setPointerCapture(event.pointerId);
@@ -465,10 +475,11 @@ export const phasePiece: PieceDefinition = {
     };
 
     const onPointerMove = (event: PointerEvent): void => {
-      const proj = projectPointer(event.clientX, event.clientY);
-      hoverActive = proj.onSculpture;
+      const aim = projectPointer(event.clientX, event.clientY);
+      hoverActive = aim.onSculpture;
       for (const u of allUniformSets) {
-        u.uHoverPos.value.copy(proj.local);
+        u.uPointerRay.value.copy(aim.ray);
+        u.uHoverPos.value.copy(aim.pos);
       }
 
       if (activePointerId === event.pointerId) {
@@ -485,13 +496,13 @@ export const phasePiece: PieceDefinition = {
           velPitch = dy * 0.0038;
         } else if (interactionMode === 'mold') {
           for (const u of allUniformSets) {
-            u.uPinchPos.value.copy(proj.local);
+            u.uPinchPos.value.copy(aim.pos);
           }
           if (hasPrevLocal) {
-            const delta = proj.local.clone().sub(prevLocal);
+            const delta = aim.pos.clone().sub(prevLocal);
             if (delta.length() > 0.045) {
-              addMoldPull(proj.local, delta);
-              prevLocal.copy(proj.local);
+              addMoldPull(aim, delta);
+              prevLocal.copy(aim.pos);
             }
           }
           yaw += dx * 0.0014;
@@ -499,18 +510,18 @@ export const phasePiece: PieceDefinition = {
         }
         ensureLoop();
       } else {
-        canvas.setAttribute('data-cursor', proj.onSculpture ? 'grab' : 'move');
+        canvas.setAttribute('data-cursor', aim.onSculpture ? 'grab' : 'move');
       }
     };
 
     const onPointerUp = (event: PointerEvent): void => {
       if (activePointerId !== event.pointerId) return;
-      const proj = projectPointer(event.clientX, event.clientY);
+      const aim = projectPointer(event.clientX, event.clientY);
       const heldMs = performance.now() - downTime;
 
       if (!prefersReducedMotion()) {
         if (interactionMode === 'mold' && (travelPx < 10 || heldMs > 240)) {
-          triggerPulseAt(proj.local, heldMs > 240 ? 1.15 : 0.85);
+          triggerPulseAt(aim, heldMs > 240 ? 1.15 : 0.85);
         }
       }
 
@@ -616,6 +627,7 @@ export const phasePiece: PieceDefinition = {
           for (const u of allUniformSets) {
             u.uMoldPos.value[i].set(n.pos.x, n.pos.y, n.pos.z, n.strength);
             u.uMoldDir.value[i].set(n.dir.x, n.dir.y, n.dir.z, 0);
+            u.uMoldRay.value[i].copy(n.ray);
           }
         }
 
