@@ -532,6 +532,7 @@ export const phasePiece: PieceDefinition = {
       interactionMode = 'none';
       hasPrevLocal = false;
       canvas.setAttribute('data-cursor', hoverActive ? 'grab' : 'move');
+      ensureLoop();
     };
 
     const onPointerLeave = (): void => {
@@ -580,6 +581,10 @@ export const phasePiece: PieceDefinition = {
 
     function renderFrame(dt: number): void {
       const reduced = prefersReducedMotion();
+      const isPinching =
+        interactionMode === 'mold' &&
+        travelPx < 14 &&
+        performance.now() - downTime > 180;
 
       if (!reduced) {
         elapsed += dt;
@@ -613,23 +618,7 @@ export const phasePiece: PieceDefinition = {
           hoverActive && interactionMode === 'none' ? 1.0 : 0.0,
           Math.min(1, dt * 6.0),
         );
-        const isPinching =
-          interactionMode === 'mold' &&
-          travelPx < 14 &&
-          performance.now() - downTime > 180;
         pinchStrength = lerp(pinchStrength, isPinching ? 1.0 : 0.0, Math.min(1, dt * 5.2));
-
-        const moldDecay = Math.pow(0.84, dt);
-        for (let i = 0; i < MAX_MOLD_NODES; i++) {
-          const n = moldNodes[i];
-          n.strength *= moldDecay;
-          if (n.strength < 0.002) n.strength = 0;
-          for (const u of allUniformSets) {
-            u.uMoldPos.value[i].set(n.pos.x, n.pos.y, n.pos.z, n.strength);
-            u.uMoldDir.value[i].set(n.dir.x, n.dir.y, n.dir.z, 0);
-            u.uMoldRay.value[i].copy(n.ray);
-          }
-        }
 
         if (mainMat.uniforms.uPulseAmp.value > 0.004) {
           const nextAge = mainMat.uniforms.uPulseAge.value + dt;
@@ -643,7 +632,20 @@ export const phasePiece: PieceDefinition = {
       } else {
         introFade = 1;
         hoverStrength = 0;
-        pinchStrength = 0;
+        pinchStrength = isPinching ? 1 : 0;
+      }
+
+      // Reduced motion keeps the molded shape instead of letting it drift back
+      const moldDecay = reduced ? 1 : Math.pow(0.84, dt);
+      for (let i = 0; i < MAX_MOLD_NODES; i++) {
+        const n = moldNodes[i];
+        n.strength *= moldDecay;
+        if (n.strength < 0.002) n.strength = 0;
+        for (const u of allUniformSets) {
+          u.uMoldPos.value[i].set(n.pos.x, n.pos.y, n.pos.z, n.strength);
+          u.uMoldDir.value[i].set(n.dir.x, n.dir.y, n.dir.z, 0);
+          u.uMoldRay.value[i].copy(n.ray);
+        }
       }
 
       let targetGlow = 0;
@@ -704,7 +706,8 @@ export const phasePiece: PieceDefinition = {
       lastTime = now;
       renderFrame(dt);
 
-      if (prefersReducedMotion()) {
+      // Under reduced motion only a pressed pointer drives frames, so nothing moves on its own
+      if (prefersReducedMotion() && activePointerId === null) {
         rafId = 0;
         return;
       }
