@@ -262,6 +262,10 @@
   --tide-ink-primary: #22201e;
   --tide-ink-secondary: #68635c;
   --tide-ink-trough: #b8b2a8;
+
+  /* Burl relief-print tokens (one ink, one paper) */
+  --burl-paper: #f4f1ec;
+  --burl-ink: #15120f;
 }
 
 /* Darkroom world (warm carbon ground & quiet bone ink) */
@@ -349,6 +353,10 @@
   --tide-ink-primary: #d0ccc4;
   --tide-ink-secondary: #75716c;
   --tide-ink-trough: #2e2d2c;
+
+  /* Burl relief-print tokens (one ink, one paper) */
+  --burl-paper: #0a0908;
+  --burl-ink: #ece6dc;
 }
 
 @media (prefers-reduced-motion: reduce) {

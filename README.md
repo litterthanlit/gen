@@ -8,6 +8,7 @@ Algorithmic abstract art and interactive generative studies shaped directly on t
 - **Tide** — Sculptable 3D monochrome liquid-silk water canvas in Three.js with anisotropic studio lighting and damped 2D wave ripples. Drag to mold, right-drag (or `Shift` + drag) to carve, tap to ripple.
 - **Cleave** — Fluid light-field slabs packed in a buoyant room. Drag or fling slabs and bank off walls to shift the light world.
 - **Accordion** — Spring-hinged architectural wall of luminous gradient blocks. Drag any seam or face to stretch proportions, or tap to unfurl.
+- **Burl** — A tree trunk in cross-section that grows one ring a second for one minute, printed in a single ink. Hold outside the edge to draw the wood out, or inside it to hold the wood back; every later ring keeps the shape. Point at a ring to read its second. With the keyboard, `←` `→` move your hand and `↑` `↓` draw out or hold back. **Save** (`S`) recomputes the print at 3000px.
 
 ## Development
 

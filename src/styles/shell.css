@@ -306,6 +306,31 @@ body {
   border: 0;
 }
 
+/* Burl: the second you are growing, or the second you are pointing at */
+.burl-clock {
+  position: absolute;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 10;
+  margin: 0;
+  font-size: var(--type-body-size);
+  line-height: var(--type-small-leading);
+  font-weight: var(--weight-title);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  pointer-events: none;
+}
+
+.burl-clock[data-reading="true"] {
+  color: var(--fg);
+}
+
+#burl-canvas:focus-visible {
+  outline: calc(var(--hairline) * 2) solid var(--focus);
+  outline-offset: calc(var(--hairline) * -2);
+}
+
 /* Minimal continuous bottom morph slider for Phase */
 .morph-slider {
   position: absolute;
